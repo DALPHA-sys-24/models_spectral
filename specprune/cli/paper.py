@@ -34,6 +34,9 @@ Exemples :
 
     # plusieurs groupes pour un même dataset : choisir par un morceau du nom
     python paper_results.py --tag 50ep_x5
+
+    # avec le masque de contrôle (dossiers de pruning.py --random_baseline) : courbes et colonne
+    python paper_results.py --random --table_random
 """
 import argparse
 import csv
@@ -48,6 +51,9 @@ import numpy as np
 
 from .common import Formatter
 from ..plotting import COLORS, KEPT_CMAP, MM, Style, save
+from ..log import get_logger
+
+log = get_logger(__name__)
 
 OUTPUTS = ["importance", "masks", "data", "accuracy", "table"]
 METHODS = ["gradient", "element", "mixte"]
@@ -101,6 +107,8 @@ def parse_args(argv=None):
                    help="critère des masques (défaut : celui des dossiers de pruning)")
     g.add_argument("--include_padding", action=argparse.BooleanOptionalAction, default=None,
                    help="défaut : comme les dossiers de pruning")
+    g.add_argument("--random", action="store_true",
+                   help="ajouter les courbes du masque de contrôle (pruning.py --random_baseline, pre-training)")
 
     g = p.add_argument_group("table")
     g.add_argument("--table_p", type=float, default=0.8, help="p de la table")
@@ -112,6 +120,13 @@ def parse_args(argv=None):
                    help="dans le .tex : rien, [q5, q95] ou ± écart-type à côté de la médiane")
     g.add_argument("--table_caption", default="", help="légende LaTeX (vide = aucune)")
     g.add_argument("--table_label", default="tab:results")
+    g.add_argument("--table_style", choices=["compact", "wide"], default="compact",
+                   help="compact : en-têtes groupés (Accuracy / Pixels kept), pixels en %%, sans colonne modèle ; "
+                        "wide : une colonne par grandeur, avec le modèle et les nombres de pixels")
+    g.add_argument("--table_random", action="store_true",
+                   help="colonne du masque de contrôle (pre-training, pruning.py --random_baseline) dans le .tex")
+    g.add_argument("--table_size", default="small",
+                   help="taille LaTeX du tableau (small, footnotesize...) ; vide = normale")
 
     g = p.add_argument_group("noms (anglais)")
     g.add_argument("--dataset_labels", nargs="+", default=None, metavar="CLE=NOM",
@@ -121,6 +136,7 @@ def parse_args(argv=None):
     g.add_argument("--model_label", default="", help='nom du modèle dans la table (défaut : depuis arch, ex. "Spectral ResNet-20")')
     g.add_argument("--pre_label", default="{method}", help="légende des courbes pre ({method} = nom de la méthode)")
     g.add_argument("--post_label", default="{method}, retrained", help="légende des courbes post")
+    g.add_argument("--random_label", default="{method}, random", help="légende des courbes du masque de contrôle")
     g.add_argument("--xlabel", default="Pruning ratio p")
     g.add_argument("--ylabel", default="Accuracy")
     g.add_argument("--panel_labels", choices=["letters", "names", "both", "none"], default="letters",
@@ -140,6 +156,7 @@ def parse_args(argv=None):
     g.add_argument("--no_markers", action="store_true")
     g.add_argument("--colors", nargs="+", default=COLORS, help="couleurs des méthodes, dans l'ordre de --methods")
     g.add_argument("--post_style", default="--", help="trait des courbes post (--, :, -.)")
+    g.add_argument("--random_style", default=":", help="trait des courbes du masque de contrôle")
     g.add_argument("--legend", default="best", help='position, ou "none"')
     g.add_argument("--ylim", type=float, nargs=2, default=[0.0, 1.02])
     g.add_argument("--stat", choices=["median", "mean"], default="median")
@@ -211,8 +228,8 @@ def find_groups(args) -> Dict[str, Dict]:
         found = sorted(by_dataset[ds], key=lambda x: os.path.getmtime(x[0]))
         d, runs = found[-1]
         if len(found) > 1:
-            print(f"  {ds} : plusieurs groupes {[os.path.basename(f[0]) for f in found]} -> "
-                  f"{os.path.basename(d)} (le plus récent ; choisir avec --tag ou --groups)")
+            log.info(f"  {ds} : plusieurs groupes {[os.path.basename(f[0]) for f in found]} -> "
+                     f"{os.path.basename(d)} (le plus récent ; choisir avec --tag ou --groups)")
         groups[ds] = {"dir": os.path.normpath(d), "runs": runs}
     return groups
 
@@ -230,18 +247,19 @@ def find_pruning(pruning_dir: str, group_dir: str) -> Dict[str, Dict[str, str]]:
         if name not in parents and name not in selves:
             continue
         a = c.get("args", {})
-        if a.get("param", "lambda_in") != "lambda_in":
-            continue
+        if a.get("param", "lambda_in") != "lambda_in" or a.get("scope", "layer") != "layer":
+            continue   # figures de l'article : lambda_in, couche par couche
         modes = ["pre", "post"] if a.get("mode") == "both" else [a.get("mode")]
         for mode in modes:
             if mode in found:
-                found[mode].setdefault(a.get("method", "element"), []).append(d)
+                key = a.get("method", "element") + ("_random" if a.get("random_baseline") else "")
+                found[mode].setdefault(key, []).append(d)
     out: Dict[str, Dict[str, str]] = {"pre": {}, "post": {}}
     for mode, by_method in found.items():
         for method, dirs in by_method.items():
             dirs = sorted(dirs, key=os.path.getmtime)
             if len(dirs) > 1:
-                print(f"  {name} {mode} {method} : plusieurs dossiers -> {os.path.basename(dirs[-1])} (le plus récent)")
+                log.info(f"  {name} {mode} {method} : plusieurs dossiers -> {os.path.basename(dirs[-1])} (le plus récent)")
             out[mode][method] = dirs[-1]
     return out
 
@@ -277,8 +295,8 @@ def read_summary(pruning_dir: str, mode: str) -> Dict[str, np.ndarray]:
         expected = len(a.get("run_dirs", [])) * len(a.get("p", [])) * (a.get("repeats", 1) if mode == "post" else 1)
         n = sum(1 for k in rows if k[1] == mode)
         if expected and n < expected:
-            print(f"  Attention : {os.path.basename(pruning_dir)} ({mode}) : {n} résultats sur {expected} "
-                  "attendus (tâches non terminées ?) ; statistiques sur ceux présents")
+            log.warning(f"  Attention : {os.path.basename(pruning_dir)} ({mode}) : {n} résultats sur {expected} "
+                        "attendus (tâches non terminées ?) ; statistiques sur ceux présents")
     by_p: Dict[float, List[float]] = {}
     for (_, m, p, _), r in rows.items():
         if m == mode:
@@ -347,7 +365,7 @@ class Painter:
 
     def save(self, fig, name):
         files = save(fig, os.path.join(self.args.out, name), self.style)
-        print("    ->", ", ".join(os.path.relpath(f) for f in files))
+        log.info("    -> " + ", ".join(os.path.relpath(f) for f in files))
 
     @staticmethod
     def clean(ax):
@@ -414,9 +432,9 @@ def main(argv=None):
     painter = Painter(args)
     style = painter.style
 
-    from ..prune import _layer_mask   # fonction des masques de pruning.py (mêmes masques)
+    from ..prune import layer_mask   # fonction des masques de pruning.py (mêmes masques)
 
-    print(f"Recherche dans {args.runs_dir}/ et {args.pruning_dir}/")
+    log.info(f"Recherche dans {args.runs_dir}/ et {args.pruning_dir}/")
     groups = find_groups(args)
     data = {}
     for ds, g in groups.items():
@@ -428,9 +446,9 @@ def main(argv=None):
         padding = args.include_padding if args.include_padding is not None else ref_args.get("include_padding", False)
         lam, layers = zip(*(load_lambda(r, args.layer) for r in g["runs"]))
         layer = layers[0]
-        print(f"  {ds:<14} {os.path.basename(g['dir'])} : {len(g['runs'])} runs, couche "
-              f"{layer.meta['layer']} (conv {layer.meta['conv_index']}), lambda_in {lam[0].shape} ; "
-              f"pre {sorted(prune_dirs['pre'])}, post {sorted(prune_dirs['post'])}")
+        log.info(f"  {ds:<14} {os.path.basename(g['dir'])} : {len(g['runs'])} runs, couche "
+                 f"{layer.meta['layer']} (conv {layer.meta['conv_index']}), lambda_in {lam[0].shape} ; "
+                 f"pre {sorted(prune_dirs['pre'])}, post {sorted(prune_dirs['post'])}")
         data[ds] = {"group": g, "configs": configs, "lam": np.stack(lam), "layer": layer, "pruning": prune_dirs,
                     "criterion": criterion, "include_padding": bool(padding),
                     "label": ds_labels.get(ds, ds), "num_classes": configs[0]["dataset"]["num_classes"]}
@@ -441,7 +459,7 @@ def main(argv=None):
         cache = d.setdefault("masks", {})
         if (method, p) not in cache:
             valid = d["layer"].valid(d["lam"].shape[1:], d["include_padding"])
-            cache[(method, p)] = np.stack([_layer_mask(w, valid, p, method, d["criterion"]) for w in d["lam"]])
+            cache[(method, p)] = np.stack([layer_mask(w, valid, p, method, d["criterion"]) for w in d["lam"]])
         return cache[(method, p)]
 
     def kept_by_position(ds, method, p, which="all"):
@@ -457,7 +475,7 @@ def main(argv=None):
 
     # 1. Carte d'importance des pixels
     if "importance" in args.only:
-        print("1. Importance des pixels")
+        log.info("1. Importance des pixels")
         maps = {ds: np.median(d["layer"].to_input(np.abs(d["lam"])).mean(axis=(1, 2)), 0) for ds, d in data.items()}
         curves = {ds: list(d["layer"].to_input(np.abs(d["lam"])).mean(axis=(1, 2))) for ds, d in data.items()}
         w = args.importance_size_mm
@@ -486,7 +504,7 @@ def main(argv=None):
 
     # 2. Dégradation du masque selon p
     if "masks" in args.only:
-        print("2. Masques selon p")
+        log.info("2. Masques selon p")
         for ds, d in data.items():
             n = len(args.methods)
             if d["layer"].dim == 1:
@@ -518,12 +536,12 @@ def main(argv=None):
 
     # 3. Effet sur les données
     if "data" in args.only:
-        print("3. Effet sur les données")
+        log.info("3. Effet sur les données")
         from ..runs import load_run_data
         import matplotlib.pyplot as plt
         for ds, d in data.items():
             if d["layer"].meta["conv_index"] != 0:
-                print(f"  {ds} : la couche montrée n'est pas la première, pas d'exemples de données")
+                log.info(f"  {ds} : la couche montrée n'est pas la première, pas d'exemples de données")
                 continue
             _, _, (x_test, y_test), info = load_run_data(d["configs"][0])
             mean, std = np.array(info.mean), np.array(info.std)
@@ -584,7 +602,7 @@ def main(argv=None):
 
     # 4. Précision selon p
     if "accuracy" in args.only:
-        print("4. Précision selon p")
+        log.info("4. Précision selon p")
 
         def draw(ax, ds):
             d, n_curves = data[ds], 0
@@ -593,6 +611,13 @@ def main(argv=None):
                     s = read_summary(d["pruning"]["pre"][m], "pre")
                     draw_curve(ax, s, i, args.pre_label.format(method=m_labels[m]), "-", False)
                     n_curves += 1
+            for i, m in enumerate(args.methods if args.random else []):
+                if f"{m}_random" in d["pruning"]["pre"]:
+                    s = read_summary(d["pruning"]["pre"][f"{m}_random"], "pre")
+                    draw_curve(ax, s, i, args.random_label.format(method=m_labels[m]), args.random_style, True)
+                    n_curves += 1
+                else:
+                    log.info(f"  {ds} : pas de masque de contrôle pour {m} (pruning.py --method {m} --random_baseline)")
             post = args.post_methods or [m for m in METHODS if m in d["pruning"]["post"]]
             for m in post:
                 if m in d["pruning"]["post"]:
@@ -618,7 +643,7 @@ def main(argv=None):
         for ds in data:
             fig, ax = painter.figure(*args.accuracy_size_mm)
             if draw(ax, ds) == 0:
-                print(f"  {ds} : aucun dossier de pruning trouvé")
+                log.info(f"  {ds} : aucun dossier de pruning trouvé")
                 import matplotlib.pyplot as plt
                 plt.close(fig)
                 continue
@@ -639,7 +664,7 @@ def main(argv=None):
 
     # 5. Table récapitulative
     if "table" in args.only:
-        print(f"5. Table (p = {args.table_p:g})")
+        log.info(f"5. Table (p = {args.table_p:g})")
         rows = []
         for ds, d in data.items():
             acc0 = np.array([c.get("test_accuracy", np.nan) for c in d["configs"]], float)
@@ -658,11 +683,19 @@ def main(argv=None):
                         if len(s["p"]):
                             k, p_used = nearest(s["p"], args.table_p)
                             if abs(p_used - args.table_p) > 1e-6:
-                                print(f"  {ds} {mode} {m} : p = {args.table_p:g} absent de {os.path.basename(folder)}, "
-                                      f"p = {p_used:g} utilisé")
+                                log.info(f"  {ds} {mode} {m} : p = {args.table_p:g} absent de {os.path.basename(folder)}, "
+                                         f"p = {p_used:g} utilisé")
                             vals = {"median": s["median"][k], "q05": s["q05"][k], "q95": s["q95"][k],
                                     "std": s["std"][k], "p": p_used}
                     row.update({f"{mode}_{k}": v for k, v in vals.items()})
+                vals = {"median": np.nan, "q05": np.nan, "q95": np.nan, "std": np.nan}
+                folder = d["pruning"]["pre"].get(f"{m}_random")
+                if folder:
+                    s = read_summary(folder, "pre")
+                    if len(s["p"]):
+                        k, _ = nearest(s["p"], args.table_p)
+                        vals = {key: s[key][k] for key in vals}
+                row.update({f"random_{k}": v for k, v in vals.items()})
                 keep = d["layer"].to_input(masks(ds, m, args.table_p))   # (runs, F, C/groups, *grid)
                 axes_pix = tuple(range(-len(grid), 0))
                 used = keep.any(axis=(1, 2)).sum(axis=axes_pix)          # pixels gardés par au moins un filtre
@@ -693,35 +726,56 @@ def main(argv=None):
 
         unit = " (\\%)" if args.table_scale == "percent" else ""
         pl = f"{args.table_p:g}"
-        head = ["Dataset", "Model", "Method", f"No pruning{unit}", f"Pre-training, $p={pl}${unit}",
-                f"Post-training, $p={pl}${unit}", "Pixels used", "Pixels per filter"]
         lines = []
         if args.table_caption:
             lines += ["\\begin{table}[t]", "\\centering", f"\\caption{{{args.table_caption}}}",
                       f"\\label{{{args.table_label}}}"]
-        lines += ["\\begin{tabular}{lll" + "c" * 5 + "}", "\\toprule", " & ".join(head) + " \\\\", "\\midrule"]
+        if args.table_size:
+            lines.append(f"\\{args.table_size}")
+        compact = args.table_style == "compact"
+        if compact:
+            # une seule architecture : le modèle va dans la légende ; pixels en % de l'image
+            na = 4 if args.table_random else 3
+            lines += ["\\begin{tabular}{ll" + "c" * (na + 2) + "}", "\\toprule",
+                      f" & & \\multicolumn{{{na}}}{{c}}{{Accuracy{unit}}} & \\multicolumn{{2}}{{c}}{{Pixels kept (\\%)}} \\\\",
+                      f"\\cmidrule(lr){{3-{na + 2}}} \\cmidrule(lr){{{na + 3}-{na + 4}}}",
+                      "Dataset & Method & None & Pre" + (" & Random" if args.table_random else "")
+                      + " & Post & Used & Per filter \\\\", "\\midrule"]
+        else:
+            head = ["Dataset", "Model", "Method", f"No pruning{unit}", f"Pre-training, $p={pl}${unit}"]
+            head += [f"Random mask, $p={pl}${unit}"] if args.table_random else []
+            head += [f"Post-training, $p={pl}${unit}", "Pixels used", "Pixels per filter"]
+            lines += ["\\begin{tabular}{lll" + "c" * (len(head) - 3) + "}", "\\toprule", " & ".join(head) + " \\\\", "\\midrule"]
         last = None
         for r in rows:
             if last is not None and r["dataset"] != last:
                 lines.append("\\midrule")
             first = r["dataset"] != last
             last = r["dataset"]
-            pix = f"{r['pixels_used']:.0f}/{r['pixels_total']} ({100 * r['pixels_used_fraction']:.0f}\\%)"
-            pf = f"{r['pixels_per_filter']:.0f} ({100 * r['pixels_per_filter_fraction']:.0f}\\%)"
-            lines.append(" & ".join([r["dataset"] if first else "", r["model"] if first else "", r["method"],
-                                     fmt(r, "unpruned") if first else "", fmt(r, "pre"), fmt(r, "post"), pix, pf]) + " \\\\")
+            if compact:
+                cells = [r["dataset"] if first else "", r["method"], fmt(r, "unpruned") if first else "",
+                         fmt(r, "pre")] + ([fmt(r, "random")] if args.table_random else []) + [
+                         fmt(r, "post"), f"{100 * r['pixels_used_fraction']:.0f}",
+                         f"{100 * r['pixels_per_filter_fraction']:.0f}"]
+            else:
+                pix = f"{r['pixels_used']:.0f}/{r['pixels_total']} ({100 * r['pixels_used_fraction']:.0f}\\%)"
+                pf = f"{r['pixels_per_filter']:.0f} ({100 * r['pixels_per_filter_fraction']:.0f}\\%)"
+                cells = [r["dataset"] if first else "", r["model"] if first else "", r["method"],
+                         fmt(r, "unpruned") if first else "", fmt(r, "pre")] + (
+                         [fmt(r, "random")] if args.table_random else []) + [fmt(r, "post"), pix, pf]
+            lines.append(" & ".join(cells) + " \\\\")
         lines += ["\\bottomrule", "\\end{tabular}"]
         if args.table_caption:
             lines.append("\\end{table}")
         with open(os.path.join(args.out, "table.tex"), "w") as f:
             f.write("% Nécessite \\usepackage{booktabs}\n" + "\n".join(lines) + "\n")
-        print("    ->", os.path.relpath(os.path.join(args.out, "table.csv")), ",",
-              os.path.relpath(os.path.join(args.out, "table.tex")))
-        print(f"    {'dataset':<14} {'méthode':<9} {'sans':>6} {'pre':>6} {'post':>6} {'pixels':>11} {'par filtre':>10}")
+        log.info(f"    -> {os.path.relpath(os.path.join(args.out, 'table.csv'))}, "
+                 f"{os.path.relpath(os.path.join(args.out, 'table.tex'))}")
+        log.info(f"    {'dataset':<14} {'méthode':<9} {'sans':>6} {'pre':>6} {'post':>6} {'pixels':>11} {'par filtre':>10}")
         for r in rows:
             f6 = lambda v: f"{100 * v:6.1f}" if np.isfinite(v) else f"{'--':>6}"
-            print(f"    {r['dataset']:<14} {r['method']:<9} {f6(r['unpruned_median'])} {f6(r['pre_median'])} "
-                  f"{f6(r['post_median'])} {r['pixels_used']:>5.0f}/{r['pixels_total']:<5} {r['pixels_per_filter']:>10.0f}")
+            log.info(f"    {r['dataset']:<14} {r['method']:<9} {f6(r['unpruned_median'])} {f6(r['pre_median'])} "
+                     f"{f6(r['post_median'])} {r['pixels_used']:>5.0f}/{r['pixels_total']:<5} {r['pixels_per_filter']:>10.0f}")
 
     settings = {"command": " ".join(sys.argv), "args": vars(args),
                 "datasets": {ds: {"group": d["group"]["dir"], "runs": d["group"]["runs"],
@@ -730,7 +784,7 @@ def main(argv=None):
                                   "include_padding": d["include_padding"]} for ds, d in data.items()}}
     with open(os.path.join(args.out, "settings.json"), "w") as f:
         json.dump(settings, f, indent=2, ensure_ascii=False)
-    print(f"Terminé : {args.out}/")
+    log.info(f"Terminé : {args.out}/")
 
 
 if __name__ == "__main__":

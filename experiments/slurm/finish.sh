@@ -79,6 +79,14 @@ for M in "${METHODS[@]}"; do
     fi
 done
 
+# Masques de contrôle (prune.sh avec RANDOM_BASELINE=1) : seulement leurs résultats réunis
+for M in "${METHODS[@]}"; do
+    for MODE in pre post; do
+        DIR="$PRUNING_DIR/${GROUP}_${MODE}_${M}_random"
+        [ -f "$DIR/config.json" ] && { python pruning.py --resume "$DIR" --finish || exit_code=1; }
+    done
+done
+
 # Par mode : les méthodes faites sur une même figure (orange, bleu, vert)
 for MODE in pre post; do
     DIRS=(); LABELS=()

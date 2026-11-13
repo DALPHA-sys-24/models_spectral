@@ -7,16 +7,16 @@ Depends on spectral_conv_op.py for all tensor operations.
 """
 
 import tensorflow as tf
-from tensorflow.keras import layers, initializers, activations, regularizers
 
-from .fast import classic_conv_1d, classic_conv_2d, refresh_classic
+from .base import SpectralConvBase
+from .fast import classic_conv_1d
 from .spectral_conv_op import (
     compute_conv_dims_1d,
     spectral_conv_1d,
 )
 
 
-class SpecCnn1D(layers.Layer):
+class SpecCnn1D(SpectralConvBase):
     """
     Spectral 1D convolution layer with multi-channel support.
 
@@ -62,16 +62,18 @@ class SpecCnn1D(layers.Layer):
     trainable_alpha      : bool, default True
 
     phi_initializer        : default "glorot_uniform"
-    lambda_in_initializer  : default glorot_uniform if trainable, else ones
-    lambda_out_initializer : default glorot_uniform if trainable, else zeros
-    alpha_initializer      : default "ones"
+    lambda_in_initializer  : default TruncatedNormal(1, 0.05) if trainable, else ones
+    lambda_out_initializer : default TruncatedNormal(0, 0.05) if trainable, else zeros
+    alpha_initializer      : default TruncatedNormal(1, 0.05) if trainable, else ones
     bias_initializer       : default "zeros"
 
     phi_regularizer        : default None
-    lambda_in_regularizer  : default None
-    lambda_out_regularizer : default None
+    lambda_in_regularizer  : default L1(1e-2) if trainable, else None
+    lambda_out_regularizer : default L1(1e-2) if trainable, else None
     alpha_regularizer      : default None
     bias_regularizer       : default None
+
+    Defaults are the same as SpecCnn2D (base.py).
 
     Special cases
     -------------
@@ -80,92 +82,17 @@ class SpecCnn1D(layers.Layer):
     + groups=G            => Conv1D(groups=G)
     """
 
-    def __init__(
-        self,
-        filters                : int,
-        kernel_size            : int,
-        strides                : int  = 1,
-        padding                : str  = "valid",
-        use_bias               : bool = True,
-        activation                    = None,
-        groups                 : int  = 1,
-        trainable_phi          : bool = True,
-        trainable_lambda_in    : bool = True,
-        trainable_lambda_out   : bool = True,
-        trainable_alpha        : bool = True,
-        phi_initializer               = "glorot_uniform",
-        lambda_in_initializer         = None,
-        lambda_out_initializer        = None,
-        alpha_initializer             = "ones",
-        bias_initializer              = "zeros",
-        phi_regularizer               = None,
-        lambda_in_regularizer         = None,
-        lambda_out_regularizer        = None,
-        alpha_regularizer             = None,
-        bias_regularizer              = None,
-        **kwargs,
-    ):
-        super().__init__(**kwargs)
+    def __init__(self, filters: int, kernel_size: int, strides: int = 1, padding: str = "valid",
+                 **kwargs):
+        super().__init__(filters, kernel_size, strides, padding, **kwargs)
 
-        # -- Hyperparameter validation ----------------------------------------
-        if filters < 1:
-            raise ValueError(f"filters must be >= 1, got {filters}")
+    @staticmethod
+    def _normalize(kernel_size, strides):
         if kernel_size < 1:
             raise ValueError(f"kernel_size must be >= 1, got {kernel_size}")
         if strides < 1:
             raise ValueError(f"strides must be >= 1, got {strides}")
-        if padding not in ("valid", "same"):
-            raise ValueError(
-                f"padding must be 'valid' or 'same', got '{padding}'"
-            )
-        if padding == "same" and kernel_size % 2 == 0:
-            raise ValueError(
-                f"padding='same' requires an odd kernel_size, got {kernel_size}"
-            )
-
-        if groups < 1 or filters % groups != 0:
-            raise ValueError(
-                f"filters ({filters}) must be divisible by groups ({groups})"
-            )
-
-        self.filters               = filters
-        self.groups                = groups
-        self.kernel_size           = kernel_size
-        self.strides               = strides
-        self.padding_mode          = padding
-        self.use_bias              = use_bias
-        self.trainable_phi         = trainable_phi
-        self.trainable_lambda_in   = trainable_lambda_in
-        self.trainable_lambda_out  = trainable_lambda_out
-        self.trainable_alpha       = trainable_alpha
-
-        # Activation stored as identifier for get_config serialization
-        self._activation_identifier = activation
-        self.activation = activations.get(activation)
-
-        # Initializer defaults are trainable-aware:
-        #   lambda_in  : glorot_uniform if trained, ones  if frozen
-        #   lambda_out : glorot_uniform if trained, zeros if frozen
-        if lambda_in_initializer is None:
-            lambda_in_initializer = (
-                "glorot_uniform" if trainable_lambda_in else "ones"
-            )
-        if lambda_out_initializer is None:
-            lambda_out_initializer = (
-                "glorot_uniform" if trainable_lambda_out else "zeros"
-            )
-
-        self.phi_initializer        = initializers.get(phi_initializer)
-        self.lambda_in_initializer  = initializers.get(lambda_in_initializer)
-        self.lambda_out_initializer = initializers.get(lambda_out_initializer)
-        self.alpha_initializer      = initializers.get(alpha_initializer)
-        self.bias_initializer       = initializers.get(bias_initializer)
-
-        self.phi_regularizer        = regularizers.get(phi_regularizer)
-        self.lambda_in_regularizer  = regularizers.get(lambda_in_regularizer)
-        self.lambda_out_regularizer = regularizers.get(lambda_out_regularizer)
-        self.alpha_regularizer      = regularizers.get(alpha_regularizer)
-        self.bias_regularizer       = regularizers.get(bias_regularizer)
+        return kernel_size, strides
 
     # --------------------------------------------------------------------------
     # build
@@ -174,110 +101,22 @@ class SpecCnn1D(layers.Layer):
     def build(self, input_shape):
         """Creates trainable weights from input_shape (batch, L_raw, C)."""
         L_raw = int(input_shape[1])
-        C_in  = int(input_shape[2])
-        if C_in % self.groups != 0:
-            raise ValueError(
-                f"input channels ({C_in}) must be divisible by groups ({self.groups})"
-            )
-        C     = C_in // self.groups   # channels seen by each filter
-        F     = self.filters
-        K     = self.kernel_size
-        S     = self.strides
+        self._C = self._channels(int(input_shape[2]))   # channels seen by each filter
+        K, S = self.kernel_size, self.strides
 
         # -- Padding and dimension computation --------------------------------
         P       = (K - 1) // 2 if self.padding_mode == "same" else 0
         O, L, _ = compute_conv_dims_1d(L_raw, K, S, P)
 
         # Stored for call() and compute_output_shape()
-        self._C     = C
         self._L_raw = L_raw
         self._L     = L    # padded length
         self._O     = O    # output length
         self._P     = P
         self._S     = S
 
-        # -- phi_weights : (F, C, K) ------------------------------------------
-        if self.trainable_phi:
-            self.phi_weights = self.add_weight(
-                name        = "phi_weights",
-                shape       = (F, C, K),
-                initializer = self.phi_initializer,
-                regularizer = self.phi_regularizer,
-                trainable   = True,
-            )
-        else:
-            self.phi_weights = self.add_weight(
-                name        = "phi_weights",
-                shape       = (F, C, K),
-                initializer = "ones",
-                trainable   = False,
-            )
-
-        # -- lambda_in : (F, C, L) --------------------------------------------
-        if self.trainable_lambda_in:
-            self.lambda_in = self.add_weight(
-                name        = "lambda_in",
-                shape       = (F, C, L),
-                initializer = self.lambda_in_initializer,
-                regularizer = self.lambda_in_regularizer,
-                trainable   = True,
-            )
-        else:
-            self.lambda_in = self.add_weight(
-                name        = "lambda_in",
-                shape       = (F, C, L),
-                initializer = self.lambda_in_initializer,
-                trainable   = False,
-            )
-
-        # -- lambda_out : (F, C, O) -------------------------------------------
-        if self.trainable_lambda_out:
-            self.lambda_out = self.add_weight(
-                name        = "lambda_out",
-                shape       = (F, C, O),
-                initializer = self.lambda_out_initializer,
-                regularizer = self.lambda_out_regularizer,
-                trainable   = True,
-            )
-        else:
-            self.lambda_out = self.add_weight(
-                name        = "lambda_out",
-                shape       = (F, C, O),
-                initializer = self.lambda_out_initializer,
-                trainable   = False,
-            )
-
-        # -- alpha : (F, C, O) ------------------------------------------------
-        if self.trainable_alpha:
-            self.alpha = self.add_weight(
-                name        = "alpha",
-                shape       = (F, C, O),
-                initializer = self.alpha_initializer,
-                regularizer = self.alpha_regularizer,
-                trainable   = True,
-            )
-        else:
-            self.alpha = self.add_weight(
-                name        = "alpha",
-                shape       = (F, C, O),
-                initializer = self.alpha_initializer,
-                trainable   = False,
-            )
-
-        # -- bias : (F,) ------------------------------------------------------
-        if self.use_bias:
-            self.bias = self.add_weight(
-                name        = "bias",
-                shape       = (F,),
-                initializer = self.bias_initializer,
-                regularizer = self.bias_regularizer,
-                trainable   = True,
-            )
-        else:
-            self.bias = None
-
-        refresh_classic(self)  # lambda figés à (1, 0, 1) : convolution classique (fast.py)
-        super().build(input_shape)
+        # phi (F, C, K), lambda_in (F, C, L), lambda_out / alpha (F, C, O), bias (F,)
+        self._build_weights((K,), L, O, input_shape)
 
     # --------------------------------------------------------------------------
     # call
@@ -298,69 +137,21 @@ class SpecCnn1D(layers.Layer):
         if getattr(self, "classic", False):
             Y = classic_conv_1d(X, self.phi_weights, self._S, self._P, self.groups)
         else:
-          Y = spectral_conv_1d(
-            X           = X,
-            phi_weights = self.phi_weights,
-            lambda_in   = self.lambda_in,
-            lambda_out  = self.lambda_out,
-            alpha       = self.alpha,
-            stride      = self._S,
-            padding     = self._P,
-            groups      = self.groups,
-        )   # (batch, O, F)
-
-        if self.use_bias:
-            Y = Y + self.bias
-
-        if self.activation is not None:
-            Y = self.activation(Y)
-
-        return Y
-
-    # --------------------------------------------------------------------------
-    # compute_output_shape
-    # --------------------------------------------------------------------------
+            Y = spectral_conv_1d(
+                X           = X,
+                phi_weights = self.phi_weights,
+                lambda_in   = self.lambda_in,
+                lambda_out  = self.lambda_out,
+                alpha       = self.alpha,
+                stride      = self._S,
+                padding     = self._P,
+                groups      = self.groups,
+            )   # (batch, O, F)
+        return self._finish(Y)
 
     def compute_output_shape(self, input_shape):
         """Returns (batch, O, filters) given input shape (batch, L_raw, C)."""
         return (input_shape[0], self._O, self.filters)
-
-    # --------------------------------------------------------------------------
-    # Serialization
-    # --------------------------------------------------------------------------
-
-    def get_config(self):
-        """Returns the layer config for serialization and cloning."""
-        base = super().get_config()
-        base.update(dict(
-            filters                = self.filters,
-            kernel_size            = self.kernel_size,
-            strides                = self.strides,
-            padding                = self.padding_mode,
-            use_bias               = self.use_bias,
-            activation             = self._activation_identifier,
-            groups                 = self.groups,
-            trainable_phi          = self.trainable_phi,
-            trainable_lambda_in    = self.trainable_lambda_in,
-            trainable_lambda_out   = self.trainable_lambda_out,
-            trainable_alpha        = self.trainable_alpha,
-            phi_initializer        = initializers.serialize(self.phi_initializer),
-            lambda_in_initializer  = initializers.serialize(self.lambda_in_initializer),
-            lambda_out_initializer = initializers.serialize(self.lambda_out_initializer),
-            alpha_initializer      = initializers.serialize(self.alpha_initializer),
-            bias_initializer       = initializers.serialize(self.bias_initializer),
-            phi_regularizer        = regularizers.serialize(self.phi_regularizer),
-            lambda_in_regularizer  = regularizers.serialize(self.lambda_in_regularizer),
-            lambda_out_regularizer = regularizers.serialize(self.lambda_out_regularizer),
-            alpha_regularizer      = regularizers.serialize(self.alpha_regularizer),
-            bias_regularizer       = regularizers.serialize(self.bias_regularizer),
-        ))
-        return base
-
-    @classmethod
-    def from_config(cls, config):
-        """Instantiates a SpecCnn1D layer from its config dict."""
-        return cls(**config)
 
 
 # ------------------------------------------------------------------------------

@@ -1,10 +1,16 @@
 """
-Figures de publication à partir des résultats enregistrés (aucun calcul, aucun modèle chargé).
+Figures de publication à partir des résultats enregistrés.
 
-Trois figures, chacune réglable en entier en ligne de commande (voir specprune/plotting.py) :
+Cinq figures, chacune réglable en entier en ligne de commande (voir specprune/plotting.py) :
     pruning   précision test selon p, depuis un ou plusieurs dossiers de pruning.py
     history   courbes d'entraînement, depuis un ou plusieurs runs (history.csv)
-    masks     part des lambda_in gardés à chaque position, depuis les masques de pruning.py
+    masks     part des poids gardés à chaque position, pour n'importe quelle couche élaguée
+              (--layer), moyenne sur les filtres ou un filtre par ligne (--filters) ;
+              lambda_in : positions d'entrée ; lambda_out, alpha : positions de sortie
+    layers    fraction retirée dans chaque couche selon p (utile avec pruning.py --scope global)
+    filters   ce que voit le filtre f de la couche k après le pruning de lambda_in : l'entrée de
+              la couche pour un exemple du test, multipliée par le masque du filtre (seule
+              figure qui charge le modèle du run, pour calculer l'entrée de la couche)
 
 Exemples :
     # pré et post-training d'un pruning (orange, bleu), en PDF et PNG
@@ -19,6 +25,13 @@ Exemples :
 
     # masques (signal : p en y, temps en x ; image : une carte par p)
     specprune-plot masks runs_pruning/<dossier> --p 0.2 0.5 0.8
+    specprune-plot masks runs_pruning/<dossier> --layer 3 --filters 0 1 2 --p 0.5 0.8
+
+    # pruning global : quelle part de chaque couche a été retirée
+    specprune-plot layers runs_pruning/<dossier> --p 0.3 0.5 0.8
+
+    # ce que voient les filtres 0, 1 et 2 de la couche 3, pour le 5e exemple du test
+    specprune-plot filters runs_pruning/<dossier> --layer 3 --filters 0 1 2 --p 0.5 0.8 --example 4
 
 Sans --out, la figure va dans <dossier>/figures/<nom>.{pdf,png} (history : dossier commun des runs).
 """
@@ -27,7 +40,10 @@ import os
 import sys
 
 from .common import Formatter
-from ..plotting import COLORS, Style, plot_history, plot_masks, plot_pruning, save
+from ..plotting import COLORS, Style, plot_filters, plot_history, plot_layers, plot_masks, plot_pruning, save
+from ..log import get_logger
+
+log = get_logger(__name__)
 
 
 def style_args(p):
@@ -78,12 +94,35 @@ def parse_args(argv=None):
                    help="plusieurs runs : une courbe par run au lieu de la médiane et de la bande")
     style_args(s)
 
-    s = sub.add_parser("masks", formatter_class=Formatter, help="part des lambda_in gardés par position (pruning.py)")
+    s = sub.add_parser("masks", formatter_class=Formatter, help="part des poids gardés par position (pruning.py)")
     s.add_argument("dir", help="dossier de runs_pruning/")
     s.add_argument("--run", default=None, help="run du dossier (défaut : le premier)")
-    s.add_argument("--layer", default=None, help="couche (défaut : la première élaguée)")
+    s.add_argument("--layer", default=None, help="couche : nom ou indice de convolution (défaut : la première élaguée)")
+    s.add_argument("--filters", type=int, nargs="+", default=None,
+                   help="une ligne par filtre (défaut : moyenne sur tous les filtres)")
     s.add_argument("--p", type=float, nargs="+", default=None, help="ordres p affichés")
     s.add_argument("--cbar_label", default="Fraction of weights kept")
+    style_args(s)
+
+    s = sub.add_parser("layers", formatter_class=Formatter, help="fraction retirée dans chaque couche (pruning.py)")
+    s.add_argument("dir", help="dossier de runs_pruning/")
+    s.add_argument("--mode", choices=["pre", "post"], default="pre")
+    s.add_argument("--p", type=float, nargs="+", default=None, help="ordres p affichés (défaut : tous sauf 0 et 1)")
+    s.add_argument("--stat", choices=["median", "mean"], default="median")
+    s.add_argument("--band", choices=["quantile", "std", "none"], default="quantile")
+    s.add_argument("--labels", nargs="+", default=None, help="un nom par courbe (défaut : p = ...)")
+    style_args(s)
+
+    s = sub.add_parser("filters", formatter_class=Formatter, help="ce que voit un filtre après le pruning")
+    s.add_argument("dir", help="dossier de runs_pruning/ (pruning de lambda_in)")
+    s.add_argument("--run", default=None, help="run du dossier (défaut : le premier)")
+    s.add_argument("--layer", default=None, help="couche : nom ou indice de convolution (défaut : la première élaguée)")
+    s.add_argument("--filters", type=int, nargs="+", default=[0], help="filtres, une ligne chacun")
+    s.add_argument("--p", type=float, nargs="+", default=None, help="ordres p (colonnes, après l'original)")
+    s.add_argument("--example", type=int, default=0, help="indice de l'exemple dans le jeu de test")
+    s.add_argument("--channel", type=int, default=None,
+                   help="couches profondes : un canal de l'entrée (défaut : moyenne sur les canaux du filtre)")
+    s.add_argument("--cmap", default="gray", help="couleurs des cartes d'activation")
     style_args(s)
     return p.parse_args(argv)
 
@@ -110,14 +149,23 @@ def main(argv=None):
             # un run : son dossier ; plusieurs : leur dossier commun (ex. le groupe --n_runs)
             base = dirs[0] if len(set(dirs)) == 1 else os.path.commonpath(dirs)
             default_out = os.path.join(base, "figures", "history")
-        else:
+        elif args.figure == "masks":
             fig = plot_masks(args.dir, style, args.run, args.layer, args.p,
-                             cbar_label=args.cbar_label, **labels)
-            default_out = os.path.join(args.dir, "figures", "masks")
+                             cbar_label=args.cbar_label, filters=args.filters, **labels)
+            default_out = os.path.join(args.dir, "figures", "masks" + (f"_layer{args.layer}" if args.layer else ""))
+        elif args.figure == "layers":
+            fig = plot_layers(args.dir, style, args.mode, args.p, args.stat, args.band, args.labels,
+                              ylim=args.ylim or (0, 1.02), **labels)
+            default_out = os.path.join(args.dir, "figures", f"layers_{args.mode}")
+        else:
+            fig = plot_filters(args.dir, style, args.run, args.layer, args.filters, args.p,
+                               args.example, args.channel, args.cmap)
+            default_out = os.path.join(args.dir, "figures",
+                                       f"filters_layer{args.layer or 'first'}_example{args.example}")
     except (ValueError, FileNotFoundError) as e:
         sys.exit(f"Erreur : {e}")
     for f in save(fig, args.out or default_out, style):
-        print(f)
+        log.info(f)
 
 
 if __name__ == "__main__":

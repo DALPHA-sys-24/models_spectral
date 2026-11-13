@@ -221,3 +221,58 @@ def test_plan(tmp_path):
     assert "#SBATCH --array=0-14" in (here / "slurm_prune.sh").read_text()   # 30 tâches, 2 par GPU
     assert "--gres=gpu:1" in (here / "slurm_train.sh").read_text()
     assert "--gres=gpu" not in (here / "slurm_finish.sh").read_text()
+
+
+@pytest.mark.parametrize("method", ["gradient", "mixte"])
+def test_prune_random_baseline(workspace, method):
+    """Masque de contrôle : même nombre de poids retirés que la méthode, mais d'autres poids."""
+    real, rand = f"real_{method}", f"random_{method}"
+    prune.main(prune_argv(workspace, real, "--mode", "pre", "--method", method))
+    prune.main(prune_argv(workspace, rand, "--mode", "pre", "--method", method, "--random_baseline"))
+    out = workspace["root"] / "pruning"
+    assert json.load(open(out / rand / "config.json"))["args"]["random_baseline"] is True
+    a, b = (np.load(out / name / "seed1" / "masks" / "p0.50.npz") for name in (real, rand))
+    for layer in a.files:
+        assert a[layer].sum() == b[layer].sum()          # même nombre de poids gardés
+        assert (a[layer] != b[layer]).any()              # mais pas les mêmes
+        if method == "mixte":                            # même structure : pixels communs à tous les filtres
+            assert (b[layer] == b[layer][:1, :1]).all()
+    rows = {(r["run"], r["p"]): r for r in read_csv(out / rand / "results.csv")}
+    assert rows[("seed1", "0.0000")]["test_accuracy"] == read_csv(out / real / "results.csv")[0]["test_accuracy"]
+
+
+def test_prune_global_and_other_params(workspace):
+    """pruning.py --scope global sur les deux couches entraînées, et --param alpha / lambda_out."""
+    out = workspace["root"] / "pruning"
+    prune.main(prune_argv(workspace, "global", "--mode", "pre", "--scope", "global"))
+    rows = read_csv(out / "global" / "results.csv")
+    half = [r for r in rows if r["p"] == "0.5000"][0]
+    per_layer = dict(x.split(":") for x in half["pruned_per_layer"].split(";"))
+    assert len(per_layer) == 2                                   # deux couches, un seuil commun
+    assert json.load(open(out / "global" / "config.json"))["args"]["scope"] == "global"
+    for param in ("alpha", "lambda_out"):                        # non entraînés : couches données
+        prune.main(prune_argv(workspace, param, "--mode", "both", "--param", param, "--layers", "0-1"))
+        rows = read_csv(out / param / "results.csv")
+        assert {r["mode"] for r in rows} == {"pre", "post"}
+        one = [r for r in rows if r["p"] == "1.0000" and r["mode"] == "pre"][0]
+        assert float(one["fraction_pruned"]) == 1.0
+
+
+def test_plots_any_layer(workspace):
+    """Figures masks (toute couche, un filtre, alpha), layers (pruning global) et filters."""
+    out = workspace["root"] / "pruning"
+    geo = json.load(open(out / "global" / "seed1" / "masks" / "layers.json"))
+    assert geo["scope"] == "global" and [m["conv_index"] for m in geo["layers"]] == [0, 1]
+    figs = out / "global" / "figures"
+    plot.main(["masks", str(out / "global"), "--layer", "1", "--filters", "0", "3", "--p", "0.5",
+               "--formats", "png", "--out", str(figs / "m1")])
+    plot.main(["masks", str(out / "alpha"), "--layer", "1", "--p", "0.5", "--formats", "png",
+               "--out", str(figs / "alpha")])
+    plot.main(["layers", str(out / "global"), "--formats", "png", "--out", str(figs / "layers")])
+    for layer in ("0", "1"):
+        plot.main(["filters", str(out / "global"), "--layer", layer, "--filters", "0", "1",
+                   "--p", "0.5", "--example", "2", "--formats", "png", "--out", str(figs / f"f{layer}")])
+    for name in ("m1", "alpha", "layers", "f0", "f1"):
+        assert (figs / f"{name}.png").exists(), name
+    with pytest.raises(SystemExit, match="lambda_in seulement"):
+        plot.main(["filters", str(out / "alpha"), "--formats", "png", "--out", str(figs / "x")])

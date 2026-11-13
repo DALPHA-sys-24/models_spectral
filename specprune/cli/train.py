@@ -80,6 +80,9 @@ from ..runs import (WEIGHTS_FILE, LambdaInSnapshot, append_summary, environment_
 from ..training import compile_agent, onehot_datasets, setup_device
 from .common import (DEFAULT_SPECTRAL_CONFIG, add_device, add_verbose, dataset_tag, parse_shard,
                      parser, resolve_spectral_config)
+from ..log import get_logger
+
+log = get_logger(__name__)
 
 BACKUP_DIR = "backup"
 GROUP_FILE = "group.json"
@@ -201,8 +204,8 @@ def main(argv=None):
     if args.shard:
         k, n = parse_shard(args.shard)
         mine = seeds[k::n]
-    print(f"{args.n_runs} runs dans {group_dir} (graines {seeds})"
-          + (f" ; cette part ({args.shard}) : {mine}" if args.shard else ""))
+    log.info(f"{args.n_runs} runs dans {group_dir} (graines {seeds})"
+             + (f" ; cette part ({args.shard}) : {mine}" if args.shard else ""))
     run_group(args, group_dir, seeds, gpus, done=[f"seed{s}" for s in seeds if s not in mine])
 
 
@@ -211,11 +214,11 @@ def run_group(args, group_dir, seeds, gpus, done=()):
         name = f"seed{seed}"
         if name in done:
             continue
-        print(f"\n=== run {k + 1}/{len(seeds)} : graine {seed}")
+        log.info(f"\n=== run {k + 1}/{len(seeds)} : graine {seed}")
         run_dir = os.path.join(group_dir, name)
         # relance d'une tâche (cluster) : run terminé sauté, run commencé repris, dossier vide refait
         if _finished(run_dir):
-            print(f"{run_dir} est déjà terminé.")
+            log.info(f"{run_dir} est déjà terminé.")
             continue
         if os.path.isdir(os.path.join(run_dir, BACKUP_DIR)):
             resume_run(run_dir, args, gpus)
@@ -227,7 +230,7 @@ def run_group(args, group_dir, seeds, gpus, done=()):
                                     "out_dir": group_dir, "run_name": name})
         run(one, gpus)
         tf.keras.backend.clear_session()
-    print(f"\nPruning des {len(seeds)} runs : python pruning.py {group_dir}/seed*")
+    log.info(f"\nPruning des {len(seeds)} runs : python pruning.py {group_dir}/seed*")
 
 
 def _finished(run_dir: str) -> bool:
@@ -248,7 +251,7 @@ def resume(cli):
         args = argparse.Namespace(**group["args"])
         args.device, args.verbose = cli.device, cli.verbose
         done = [f"seed{s}" for s in group["seeds"] if _finished(os.path.join(target, f"seed{s}"))]
-        print(f"Groupe {target} : {len(done)}/{len(group['seeds'])} runs terminés")
+        log.info(f"Groupe {target} : {len(done)}/{len(group['seeds'])} runs terminés")
         gpus = setup_device(args.device, args.mixed_precision)
         for s in group["seeds"]:  # runs commencés mais pas terminés : reprise de leur backup
             if f"seed{s}" not in done and os.path.exists(os.path.join(target, f"seed{s}", "config.json")):
@@ -269,7 +272,7 @@ def resume_run(run_dir, cli, gpus):
         config = json.load(f)
     check_format(config, run_dir)
     if "finished_at" in config:
-        print(f"{run_dir} est déjà terminé.")
+        log.info(f"{run_dir} est déjà terminé.")
         return
     if not os.path.isdir(os.path.join(run_dir, BACKUP_DIR)):
         sys.exit(f"{run_dir} n'a pas de point de reprise (backup/) : run lancé avec une version "
@@ -278,7 +281,7 @@ def resume_run(run_dir, cli, gpus):
     args.device, args.verbose, args.resume = cli.device, cli.verbose, run_dir
     copy_path = os.path.join(run_dir, "spectral_config.json")
     args.spectral_config = copy_path if os.path.exists(copy_path) else args.spectral_config
-    print(f"Reprise de {run_dir}")
+    log.info(f"Reprise de {run_dir}")
     run(args, gpus, existing=config)
 
 
@@ -311,9 +314,9 @@ def run(args, gpus, existing=None):
         run_name = args.run_name or f"{dataset_tag(info.name)}_{args.arch}_{datetime.now():%Y%m%d_%H%M%S}"
         run_dir = os.path.join(args.out_dir, run_name)
         os.makedirs(run_dir, exist_ok=False)
-    print(f"Run : {run_dir}  |  appareil : {args.device}  |  GPU visibles : {[d.name for d in gpus]}")
-    print(f"Données : {info.name} ({info.modality}) {info.input_shape}, {info.num_classes} classes, "
-          f"train={info.n_train} val={info.n_val} test={info.n_test}, augmentation={info.augment}")
+    log.info(f"Run : {run_dir}  |  appareil : {args.device}  |  GPU visibles : {[d.name for d in gpus]}")
+    log.info(f"Données : {info.name} ({info.modality}) {info.input_shape}, {info.num_classes} classes, "
+             f"train={info.n_train} val={info.n_val} test={info.n_test}, augmentation={info.augment}")
 
     configure_spectral(args.spectral_config or None)
     if args.spectral_config and not existing:
@@ -327,7 +330,7 @@ def run(args, gpus, existing=None):
         if args.label_smoothing:
             train_ds, val_ds, test_ds = onehot_datasets([train_ds, val_ds, test_ds], info.num_classes)
         for warning in spectral_warnings(agent):
-            print(f"Attention : {warning}")
+            log.warning(f"Attention : {warning}")
 
         n_spec = len(spectral_layers(agent))
         saved_layers = lambda_in_layers(agent)
@@ -372,9 +375,9 @@ def run(args, gpus, existing=None):
                 f.write(config["command"] + "\n")
                 f.write(f"# rejouer : python run_experiment.py --from_config {run_dir}/config.json\n")
                 f.write(f"# reprendre après une interruption : python run_experiment.py --resume {run_dir}\n")
-        print(f"{args.arch} : {config['model']['params_total'] / 1e6:.2f} M paramètres "
-              f"({config['model']['params_trainable'] / 1e6:.3f} M entraînables), "
-              f"{n_spec} couche(s) spectrale(s)")
+        log.info(f"{args.arch} : {config['model']['params_total'] / 1e6:.2f} M paramètres "
+                 f"({config['model']['params_trainable'] / 1e6:.3f} M entraînables), "
+                 f"{n_spec} couche(s) spectrale(s)")
 
         spectral_dir = os.path.join(run_dir, "spectral")
         if saved_layers and not existing:
@@ -434,8 +437,8 @@ def run(args, gpus, existing=None):
         "train_time_s": metrics["train_time_s"],
     })
 
-    print(f"Précision test : {test_acc:.4f} (meilleure en validation [{config['validation_on']}] : "
-          f"{max(val_acc):.4f} à l'epoch {metrics['best_epoch']})  ->  {run_dir}")
+    log.info(f"Précision test : {test_acc:.4f} (meilleure en validation [{config['validation_on']}] : "
+             f"{max(val_acc):.4f} à l'epoch {metrics['best_epoch']})  ->  {run_dir}")
 
 
 if __name__ == "__main__":

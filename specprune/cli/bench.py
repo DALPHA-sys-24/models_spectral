@@ -36,6 +36,9 @@ from ..models import AgentNetwork, available_models, configure_spectral
 from ..runs import spectral_layers
 from ..training import setup_device
 from .common import DEFAULT_SPECTRAL_CONFIG, add_device, parser, resolve_spectral_config
+from ..log import get_logger
+
+log = get_logger(__name__)
 
 BYTES = 4  # float32
 
@@ -107,25 +110,25 @@ def human(n):
 
 
 def print_table(rows, batch):
-    print(f"\nPar couche, batch {batch} (float32) :")
-    print(f"{'#':>3} {'couche':<22} {'calcul':>8} {'F':>4} {'C':>4} {'G':>3} {'O':>6} {'K':>3} "
-          f"{'params':>10} {'W':>10} {'X_win':>10} {'sortie':>10}")
+    log.info(f"\nPar couche, batch {batch} (float32) :")
+    log.info(f"{'#':>3} {'couche':<22} {'calcul':>8} {'F':>4} {'C':>4} {'G':>3} {'O':>6} {'K':>3} "
+             f"{'params':>10} {'W':>10} {'X_win':>10} {'sortie':>10}")
     for r in rows:
-        print(f"{r['index']:>3} {r['layer'][:22]:<22} {r['path']:>8} {r['F']:>4} {r['C']:>4} {r['groups']:>3} {r['O']:>6} "
-              f"{r['K']:>3} {human(r['params']):>10} {human(r['W']):>10} {human(r['X_win']):>10} "
-              f"{human(r['output']):>10}")
+        log.info(f"{r['index']:>3} {r['layer'][:22]:<22} {r['path']:>8} {r['F']:>4} {r['C']:>4} {r['groups']:>3} {r['O']:>6} "
+                 f"{r['K']:>3} {human(r['params']):>10} {human(r['W']):>10} {human(r['X_win']):>10} "
+                 f"{human(r['output']):>10}")
     tot = {k: sum(r[k] for r in rows) for k in ("params", "trainable", "W", "X_win", "output")}
-    print(f"    {'total':<22} {'':>33} {human(tot['params']):>10} {human(tot['W']):>10} "
-          f"{human(tot['X_win']):>10} {human(tot['output']):>10}")
+    log.info(f"    {'total':<22} {'':>33} {human(tot['params']):>10} {human(tot['W']):>10} "
+             f"{human(tot['X_win']):>10} {human(tot['output']):>10}")
     # gardé pour la rétropropagation : X_win et sortie de chaque couche, W de chaque couche ;
     # poids entraînés : valeur + gradient + 2 moments (AdamW) au plus
     estimate = tot["X_win"] + tot["output"] + tot["W"] + 4 * tot["trainable"]
-    print(f"Estimation basse du pic d'un pas d'entraînement (couches spectrales seules) : {human(estimate)}")
+    log.info(f"Estimation basse du pic d'un pas d'entraînement (couches spectrales seules) : {human(estimate)}")
     if not tot["X_win"]:
         return tot
     biggest = max(rows, key=lambda r: r["X_win"])
-    print(f"Plus gros X_win : {biggest['layer']} ({human(biggest['X_win'])}) ; "
-          f"plus gros W : {max(rows, key=lambda r: r['W'])['layer']} ({human(max(r['W'] for r in rows))})")
+    log.info(f"Plus gros X_win : {biggest['layer']} ({human(biggest['X_win'])}) ; "
+             f"plus gros W : {max(rows, key=lambda r: r['W'])['layer']} ({human(max(r['W'] for r in rows))})")
     return tot
 
 
@@ -152,8 +155,8 @@ def main(argv=None):
     args.spectral_config = resolve_spectral_config(args.spectral_config)
     setup_device(args.device)
     input_shape, num_classes = input_shape_of(args)
-    print(f"{args.arch} (width {args.width}), entrée {input_shape}, {num_classes} classes, "
-          f"configuration {args.spectral_config or 'aucune'}")
+    log.info(f"{args.arch} (width {args.width}), entrée {input_shape}, {num_classes} classes, "
+             f"configuration {args.spectral_config or 'aucune'}")
     with tf.device(args.device):
         agent = build(args, input_shape, num_classes)
         rows = layer_table(agent, args.batch_size[0])
@@ -163,14 +166,14 @@ def main(argv=None):
                 w = csv.DictWriter(f, fieldnames=list(rows[0]))
                 w.writeheader()
                 w.writerows(rows)
-            print(f"Tableau : {args.out}")
+            log.info(f"Tableau : {args.out}")
 
         if not tf.config.list_physical_devices("GPU") or "CPU" in args.device.upper():
-            print("\nPas de GPU utilisé : pas de mesure du pic (seulement le tableau ci-dessus).")
+            log.info("\nPas de GPU utilisé : pas de mesure du pic (seulement le tableau ci-dessus).")
             return
         jits = {"both": [False, True], "on": [True], "off": [False], "auto": ["auto"]}[args.jit]
-        print("\nPic mesuré d'un pas d'entraînement (GPU:0, poids compris) :")
-        print(f"{'batch':>6} " + " ".join(f"{('XLA ' + str(j)):>22}" for j in jits))
+        log.info("\nPic mesuré d'un pas d'entraînement (GPU:0, poids compris) :")
+        log.info(f"{'batch':>6} " + " ".join(f"{('XLA ' + str(j)):>22}" for j in jits))
         for batch in args.batch_size:
             cells = []
             for jit in jits:
@@ -181,7 +184,7 @@ def main(argv=None):
                     cells.append("mémoire insuffisante")
                 tf.keras.backend.clear_session()
                 agent = build(args, input_shape, num_classes)
-            print(f"{batch:>6} " + " ".join(f"{c:>22}" for c in cells), flush=True)
+            log.info(f"{batch:>6} " + " ".join(f"{c:>22}" for c in cells))
 
 
 if __name__ == "__main__":

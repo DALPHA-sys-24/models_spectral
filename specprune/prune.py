@@ -16,8 +16,17 @@ Méthodes (lambda_in a la forme (F filtres, C canaux, L positions)) :
               ces scores ; un pixel en deçà est retiré pour tous ses canaux (RGB nul), pour ce filtre
     mixte     comme element, mais sur tous les filtres : score d'un pixel = somme sur les filtres et
               les canaux des |w| ; un pixel en deçà est retiré pour tous les filtres et canaux
-Chaque couche est traitée séparément. Les positions de padding de lambda_in (qui multiplient
-toujours des zéros) sont exclues du calcul et laissées telles quelles, sauf include_padding=True.
+Portée (scope) : "layer" (défaut), chaque couche est traitée séparément et perd une fraction p ;
+"global", un seul seuil pour toutes les couches visées (global_masks), qui perdent plus ou moins.
+Les positions de padding de lambda_in (qui multiplient toujours des zéros) sont exclues du calcul
+et laissées telles quelles, sauf include_padding=True.
+
+Poids élagués (param) et effet d'une valeur mise à zéro, dans W = alpha * phi * (lambda_in - lambda_out) :
+    lambda_in   (F, C, L entrées)  l'entrée à cette position est retirée du filtre
+    alpha       (F, C, O sorties)  la contribution du canal à cette sortie est retirée
+    lambda_out  (F, C, O sorties)  la modulation de sortie est retirée : le noyau redevient
+                                   phi * lambda_in à cette sortie (0 est la valeur neutre)
+Pour alpha et lambda_out, les « positions » sont les positions de sortie (toutes classées).
 
 Critère : "percentile" (défaut) met à zéro les scores < percentile d'ordre p (à p = 1, tout est
 retiré) ; "rank" retire exactement round(p * n) scores, les plus petits (identique sauf ex aequo).
@@ -32,10 +41,14 @@ import numpy as np
 from .layers import SpecCnn1D, SpecCnn2D
 
 from .runs import spectral_layers, valid_positions
+from .log import get_logger
+
+log = get_logger(__name__)
 
 PARAMS = ("lambda_in", "lambda_out", "alpha")
 METHODS = ("gradient", "element", "mixte")
 CRITERIA = ("percentile", "rank")
+SCOPES = ("layer", "global")
 LayerSpec = Union[str, int, Sequence[Union[str, int]]]
 
 
@@ -126,8 +139,14 @@ def _drop(scores: np.ndarray, p: float, criterion: str) -> np.ndarray:
     return scores < np.percentile(scores, 100.0 * p)
 
 
-def _layer_mask(w: np.ndarray, valid: np.ndarray, p: float, method: str, criterion: str) -> np.ndarray:
-    """Masque gardé (True = conservé) d'une couche, de la forme de w (F, C, L)."""
+def layer_mask(w: np.ndarray, valid: np.ndarray, p: float, method: str, criterion: str) -> np.ndarray:
+    """
+    Masque gardé (True = conservé) d'une couche, de la forme de w (F, C, L).
+
+    Fonction publique : pruning.py et paper_results.py calculent leurs masques avec elle, ce qui
+    garantit que les figures et la table montrent exactement les masques évalués.
+    valid : positions classées (False = padding, laissé tel quel).
+    """
     a, keep = np.abs(w), np.ones(w.shape, bool)
     if method == "mixte":
         ok = valid[0, 0]
@@ -145,15 +164,67 @@ def _layer_mask(w: np.ndarray, valid: np.ndarray, p: float, method: str, criteri
     return keep
 
 
+_layer_mask = layer_mask   # ancien nom (scripts et notebooks existants)
+
+
+def random_scores(values: Dict[str, np.ndarray], seed: int) -> Dict[str, np.ndarray]:
+    """
+    Scores aléatoires (loi uniforme) de la forme des poids, pour le masque de contrôle : classés à
+    la place des |w| avec la même méthode, ils retirent le même nombre de poids ou de pixels, avec
+    la même structure, mais choisis au hasard. Mêmes scores pour tous les p (masques emboîtés).
+    """
+    rng = np.random.default_rng(seed)
+    return {name: rng.random(np.shape(w)) for name, w in values.items()}
+
+
+def global_masks(items, p: float, method: str, criterion: str) -> List[np.ndarray]:
+    """
+    Pruning global : un seul seuil pour toutes les couches de `items` [(w, valid), ...].
+
+    Même structure que par couche, mais tous les scores sont classés ensemble, sans seuil par
+    filtre ni par couche (même avec une seule couche, gradient et element diffèrent donc de
+    scope="layer", où chaque filtre perd p de ses poids) :
+        gradient  chaque poids (filtre, canal, position) de chaque couche
+        element   chaque (filtre, position) de chaque couche ; score = moyenne des |w| sur les canaux
+        mixte     chaque position de chaque couche ; score = moyenne des |w| sur filtres et canaux
+    Moyennes et non sommes : des couches de tailles différentes restent comparables (par couche,
+    moyenne et somme donnent le même classement). Une couche peut donc perdre plus ou moins que p.
+    """
+    scores, oks = [], []
+    for w, valid in items:
+        a = np.abs(w)
+        if method == "gradient":
+            s, ok = a, valid
+        elif method == "element":
+            s, ok = a.mean(axis=1), valid[:, 0]
+        else:
+            s, ok = a.mean(axis=(0, 1)), valid[0, 0]
+        scores.append(s); oks.append(ok)
+    drop = _drop(np.concatenate([s[ok] for s, ok in zip(scores, oks)]), p, criterion)
+    masks, start = [], 0
+    for (w, _), s, ok in zip(items, scores, oks):
+        keep = np.ones(s.shape, bool)
+        n = int(ok.sum())
+        keep[ok] = ~drop[start:start + n]
+        start += n
+        if method == "element":
+            keep = keep[:, None, :]
+        masks.append(np.broadcast_to(keep, w.shape).copy())
+    return masks
+
+
 def compute_masks(agent, p: float, layers: LayerSpec = "trained", param: str = "lambda_in",
                   method: str = "element", criterion: str = "percentile",
                   include_padding: bool = False,
-                  values: Optional[Dict[str, np.ndarray]] = None) -> PruneReport:
+                  values: Optional[Dict[str, np.ndarray]] = None,
+                  scope: str = "layer") -> PruneReport:
     """
     Calcule les masques du pruning d'ordre p sans modifier le modèle.
 
     values : valeurs à classer {nom de couche: poids} ; défaut = poids actuels du modèle
              (permet de classer des valeurs d'origine après un premier pruning, ou une médiane).
+    scope  : "layer" (défaut) chaque couche est élaguée de p séparément ; "global" un seul seuil
+             pour toutes les couches visées (global_masks).
     """
     if not 0.0 <= p <= 1.0:
         raise ValueError(f"p doit être une fraction dans [0, 1], reçu {p}")
@@ -161,15 +232,22 @@ def compute_masks(agent, p: float, layers: LayerSpec = "trained", param: str = "
         raise ValueError(f"method doit être parmi {METHODS}, reçu '{method}'")
     if criterion not in CRITERIA:
         raise ValueError(f"criterion doit être parmi {CRITERIA}, reçu '{criterion}'")
+    if scope not in SCOPES:
+        raise ValueError(f"scope doit être parmi {SCOPES}, reçu '{scope}'")
 
     report = PruneReport(p=p, param=param, method=method, criterion=criterion)
-    for layer in select_layers(agent, layers, param):
+    chosen, items = select_layers(agent, layers, param), []
+    for layer in chosen:
         w = values[layer.name] if values is not None else _weight(layer, param).numpy()
-        if w.ndim != 3:  # lambda_out, alpha : pas de structure (filtre, canal, position)
+        if w.ndim != 3:  # sans structure (filtre, canal, position) : une ligne par filtre
             w = w.reshape(w.shape[0] if w.ndim else 1, 1, -1)
+        # lambda_in : positions de padding exclues ; lambda_out, alpha : positions de sortie, toutes
         valid = (valid_positions(layer) if param == "lambda_in" and not include_padding
                  else np.ones(w.shape, bool))
-        mask = _layer_mask(w, valid, p, method, criterion)
+        items.append((w, valid))
+    masks = (global_masks(items, p, method, criterion) if scope == "global"
+             else [layer_mask(w, valid, p, method, criterion) for w, valid in items])
+    for layer, (w, valid), mask in zip(chosen, items, masks):
         shape = tuple(_weight(layer, param).shape)
         report.masks[layer.name] = mask.reshape(shape)
         n_total, n_pruned = int(valid.sum()), int((~mask & valid).sum())
@@ -233,9 +311,9 @@ def assign_spectral_weights(agent, weights: Dict[str, np.ndarray], param: str = 
         var.assign(arr)
         n += 1
         if verbose:
-            print(f"  {layer.name}.{param} {arr.shape} assigné")
+            log.info(f"  {layer.name}.{param} {arr.shape} assigné")
     if verbose and n == 0:
-        print("  Aucune couche assignée : vérifier les noms de couches.")
+        log.info("  Aucune couche assignée : vérifier les noms de couches.")
     return n
 
 
@@ -348,17 +426,22 @@ def freeze_spectral(agent, train: str = "phi") -> Dict[str, int]:
 
 def masks_for(agent, p_values: Sequence[float], layers: LayerSpec = "trained",
               param: str = "lambda_in", method: str = "element", criterion: str = "percentile",
-              include_padding: bool = False):
+              include_padding: bool = False, random_seed: Optional[int] = None,
+              scope: str = "layer"):
     """
     Valeurs d'origine des couches visées et masques de chaque p, classés sur ces valeurs.
+
+    random_seed : masque de contrôle ; les masques sont classés sur des scores aléatoires
+                  (random_scores) au lieu des |w|, et appliqués aux mêmes valeurs d'origine.
 
     Returns:
         (original, reports) : {nom de couche: valeurs}, {p: PruneReport}
     """
     names = [l.name for l in select_layers(agent, layers, param)]
     original = get_spectral_values(agent, param, names)
+    ranked = original if random_seed is None else random_scores(original, random_seed)
     reports = {p: compute_masks(agent, p, names, param, method, criterion, include_padding,
-                                values=original) for p in p_values}
+                                values=ranked, scope=scope) for p in p_values}
     return original, reports
 
 

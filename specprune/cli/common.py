@@ -4,6 +4,9 @@ import os
 import sys
 
 from .. import CONFIGS_DIR
+from ..log import get_logger
+
+log = get_logger(__name__)
 
 DEFAULT_SPECTRAL_CONFIG = os.path.join(CONFIGS_DIR, "spectral_config.json")
 
@@ -37,7 +40,7 @@ def resolve_spectral_config(path: str) -> str:
         return path
     candidate = os.path.join(CONFIGS_DIR, os.path.basename(path))
     if os.path.exists(candidate):
-        print(f"--spectral_config {path} introuvable ici : {candidate} utilisé")
+        log.info(f"--spectral_config {path} introuvable ici : {candidate} utilisé")
         return candidate
     sys.exit(f"--spectral_config {path} introuvable (ni depuis {os.getcwd()}, ni dans configs/). "
              f"Configurations disponibles : {sorted(os.listdir(CONFIGS_DIR))}")

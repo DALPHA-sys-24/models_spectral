@@ -22,6 +22,15 @@ Exemples :
     # pixels retirés pour tous les filtres (mixte), ou poids par poids dans chaque filtre (gradient)
     python pruning.py runs/<run> --method mixte
 
+    # toutes les couches où lambda_in est entraîné, un seul seuil pour toutes (pruning global)
+    python pruning.py runs/<run> --layers trained --scope global
+
+    # alpha (ou lambda_out) des couches 1 à 5, même si ces poids n'ont pas été entraînés
+    python pruning.py runs/<run> --param alpha --layers 1-5
+
+    # contrôle : même méthode, même nombre de pixels retirés, mais choisis au hasard
+    python pruning.py runs/cifar10_5seeds/seed* --method mixte --random_baseline
+
     # reprendre un pruning interrompu (les lignes déjà faites sont sautées)
     python pruning.py --resume runs_pruning/cifar10_spectral_resnet20_both_20261030_120000
 
@@ -35,7 +44,9 @@ Réglages du pruning (voir specprune/prune.py) :
                    element   par filtre, score d'un pixel = somme des |w| sur les canaux (défaut)
                    mixte     comme element, mais score sommé sur tous les filtres
     --criterion    percentile (défaut : |w| < percentile d'ordre p mis à zéro) ou rank (round(p*n))
-Chaque couche est traitée séparément ; les positions de padding de lambda_in sont exclues
+    --scope        layer (défaut : chaque couche perd p) ou global (un seuil pour toutes les couches)
+    --random_baseline  masque de contrôle : scores aléatoires classés à la place des |w|
+Chaque couche est traitée séparément (sauf --scope global) ; les positions de padding de lambda_in sont exclues
 (--include_padding pour les compter). Les runs donnés ensemble doivent être comparables (même
 dataset, architecture et configuration spectrale) : sinon le script s'arrête (--allow_mixed pour
 passer outre).
@@ -74,16 +85,19 @@ from .. import FORMAT_VERSION, PROJECT_ROOT
 from ..checks import check_format, runs_differences, spectral_warnings
 from ..data import make_tf_datasets
 from ..layers import set_fast_path
-from ..prune import (CRITERIA, METHODS, PARAMS, apply_masks, evaluate_pruned, freeze_spectral,
+from ..prune import (CRITERIA, METHODS, PARAMS, SCOPES, apply_masks, evaluate_pruned, freeze_spectral,
                      get_spectral_values, masks_for, save_weights, select_layers)
-from ..runs import (WEIGHTS_FILE, environment_info, load_run, load_run_data, read_config,
-                    test_dataset)
+from ..runs import (WEIGHTS_FILE, environment_info, layer_geometry, load_run, load_run_data,
+                    read_config, spectral_layers, test_dataset)
 from ..training import compile_agent, onehot_datasets, recipe_from_run, setup_device
 from .common import add_verbose, dataset_tag, parse_shard, parser
+from ..log import get_logger
+
+log = get_logger(__name__)
 
 RESULT_FIELDS = ["run", "mode", "p", "repeat", "seed", "pruned", "total", "fraction_pruned",
                  "test_accuracy", "test_loss", "final_train_accuracy", "epochs", "lr",
-                 "train_time_s"]
+                 "train_time_s", "pruned_per_layer"]
 DEFAULT_P = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
 
 
@@ -103,8 +117,16 @@ def parse_args(argv=None):
                    help="gradient (poids par poids dans chaque filtre), element (pixels de chaque "
                         "filtre, tous canaux), mixte (pixels pour tous les filtres)")
     g.add_argument("--criterion", choices=CRITERIA, default="percentile")
+    g.add_argument("--scope", choices=SCOPES, default="layer",
+                   help="layer : chaque couche perd une fraction p ; global : un seul seuil pour "
+                        "toutes les couches visées (--layers)")
     g.add_argument("--include_padding", action="store_true",
                    help="classer aussi les positions de padding de lambda_in")
+    g.add_argument("--random_baseline", action=argparse.BooleanOptionalAction, default=False,
+                   help="masque de contrôle : même méthode et même nombre de poids ou de pixels retirés, "
+                        "mais classés sur des scores aléatoires au lieu de |lambda_in|")
+    g.add_argument("--random_seed", type=int, default=None,
+                   help="graine des scores aléatoires (défaut : graine du run, différente pour chaque run)")
 
     g = p.add_argument_group("post-training (réentraînement des phi)")
     g.add_argument("--train", choices=["phi", "non_spectral"], default="phi",
@@ -263,7 +285,7 @@ def prune_run(args, run_index, run_dir, out_dir, done, rows, path):
             for i, p in enumerate(args.p) for r in range(args.repeats if m == "post" else 1)
             if (run_name, m, f"{p:.4f}", r) not in done and mine(i, r, m)]
     if not todo:
-        print(f"\n=== {run_name} : déjà fait")
+        log.info(f"\n=== {run_name} : déjà fait")
         return
     agent, config = load_run(run_dir)
     run_args = config["args"]
@@ -271,17 +293,32 @@ def prune_run(args, run_index, run_dir, out_dir, done, rows, path):
     targets = select_layers(agent, args.layers, args.param)
     if run_index == 0 or not args.shard:
         for warning in spectral_warnings(agent):
-            print(f"  Attention : {warning}")
-    print(f"\n=== {run_name} : {info.name} {info.input_shape}, {run_args['arch']} ; "
-          f"{args.param} de {[l.name for l in targets]}")
+            log.warning(f"  Attention : {warning}")
+    log.info(f"\n=== {run_name} : {info.name} {info.input_shape}, {run_args['arch']} ; "
+             f"{args.param} de {[l.name for l in targets]}")
 
     run_out = os.path.join(out_dir, run_name)
     os.makedirs(os.path.join(run_out, "masks"), exist_ok=True)
+    random_seed = None
+    if getattr(args, "random_baseline", False):
+        random_seed = (args.random_seed + run_index if args.random_seed is not None
+                       else run_args.get("seed", 42))   # une graine par run
+        log.info(f"  Masque de contrôle : scores aléatoires (graine {random_seed}) au lieu de |{args.param}|")
     original, reports = masks_for(agent, args.p, [l.name for l in targets], args.param, args.method,
-                                  args.criterion, args.include_padding)
+                                  args.criterion, args.include_padding, random_seed,
+                                  getattr(args, "scope", "layer"))
     if all(np.ptp(v) == 0 for v in original.values()):
-        print(f"  Attention : toutes les valeurs de {args.param} sont égales (poids non entraîné) : "
-              "le classement par magnitude est arbitraire.")
+        log.warning(f"  Attention : toutes les valeurs de {args.param} sont égales (poids non entraîné) : "
+                    "le classement par magnitude est arbitraire.")
+    # géométrie des couches élaguées (figures : remettre les masques en image, toute couche)
+    geometry = os.path.join(run_out, "masks", "layers.json")
+    if not os.path.exists(geometry):
+        all_layers = spectral_layers(agent)
+        tmp = f"{geometry}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump({"param": args.param, "scope": getattr(args, "scope", "layer"),
+                       "layers": [layer_geometry(l, all_layers.index(l)) for l in targets]}, f, indent=2)
+        os.replace(tmp, geometry)
     for p, rep in reports.items():
         # masques identiques dans tous les processus (--shard) : écrits une fois, d'un coup
         target = os.path.join(run_out, "masks", f"p{p:.2f}.npz")
@@ -302,7 +339,8 @@ def prune_run(args, run_index, run_dir, out_dir, done, rows, path):
     def base_row(mode, p, repeat, rep):
         return {"run": run_name, "mode": mode, "p": f"{p:.4f}", "repeat": repeat, "seed": "",
                 "pruned": rep.pruned, "total": rep.total, "fraction_pruned": f"{rep.fraction:.4f}",
-                "final_train_accuracy": "", "epochs": 0, "lr": "", "train_time_s": ""}
+                "final_train_accuracy": "", "epochs": 0, "lr": "", "train_time_s": "",
+                "pruned_per_layer": ";".join(f"{k}:{v:.4f}" for k, v in rep.per_layer().items())}
 
     # --- pré-training : prédiction directe du modèle élagué ---
     if args.mode in ("pre", "both"):
@@ -313,10 +351,10 @@ def prune_run(args, run_index, run_dir, out_dir, done, rows, path):
             acc, loss = evaluate_pruned(agent, reports[p], original, test_ds)
             record({**base_row("pre", p, 0, reports[p]), "test_accuracy": f"{acc:.4f}",
                     "test_loss": f"{loss:.4f}"})
-            print(f"  pre   p={p:.2f}  retirés {reports[p].fraction:6.1%}  précision {acc:.4f}")
+            log.info(f"  pre   p={p:.2f}  retirés {reports[p].fraction:6.1%}  précision {acc:.4f}")
             if p == 0.0 and abs(acc - config.get("test_accuracy", acc)) > 2e-3:
-                print(f"  Attention : précision à p=0 ({acc:.4f}) différente de celle du run "
-                      f"({config['test_accuracy']:.4f}) ; vérifier les données et les poids.")
+                log.warning(f"  Attention : précision à p=0 ({acc:.4f}) différente de celle du run "
+                            f"({config['test_accuracy']:.4f}) ; vérifier les données et les poids.")
     del agent
     tf.keras.backend.clear_session()
 
@@ -355,8 +393,8 @@ def prune_run(args, run_index, run_dir, out_dir, done, rows, path):
                                     verbose=args.verbose)
                 elapsed = time.time() - t0
                 if not np.isfinite(history.history["loss"][-1]):
-                    print(f"  Attention : réentraînement divergé (perte nan) à p={p:.2f} : "
-                          "réduire --lr (ex. --lr 0.01).")
+                    log.warning(f"  Attention : réentraînement divergé (perte nan) à p={p:.2f} : "
+                                "réduire --lr (ex. --lr 0.01).")
                 acc, loss = evaluate(agent, test_ds)
                 # contrôle : les valeurs élaguées sont restées à zéro
                 pruned_values = get_spectral_values(agent, args.param, list(reports[p].masks))
@@ -367,13 +405,13 @@ def prune_run(args, run_index, run_dir, out_dir, done, rows, path):
                         "test_accuracy": f"{acc:.4f}", "test_loss": f"{loss:.4f}",
                         "final_train_accuracy": f"{history.history['accuracy'][-1]:.4f}",
                         "epochs": targs.epochs, "lr": targs.lr, "train_time_s": round(elapsed, 1)})
-                print(f"  post  p={p:.2f}  r={r}  retirés {reports[p].fraction:6.1%}  précision {acc:.4f}"
-                      f"  ({counts['trainable']} paramètres réentraînés, {elapsed:.0f} s)")
+                log.info(f"  post  p={p:.2f}  r={r}  retirés {reports[p].fraction:6.1%}  précision {acc:.4f}"
+                         f"  ({counts['trainable']} paramètres réentraînés, {elapsed:.0f} s)")
                 del history, pruned_values
                 gc.collect()
                 mem = memory_used()
                 if mem:
-                    print(f"    mémoire {mem}", flush=True)
+                    log.info(f"    mémoire {mem}")
         del agent
         tf.keras.backend.clear_session()
 
@@ -386,7 +424,7 @@ def launch_shards(args, out_dir):
         cmd = [sys.executable, "-m", "specprune.cli.prune", "--resume", out_dir,
                "--shard", f"{k}/{len(args.gpus)}", "--device", f"/GPU:{gpu}", "--verbose", str(args.verbose)]
         log = open(os.path.join(out_dir, f"log_gpu{gpu}.txt"), "w")
-        print(f"GPU {gpu} : {' '.join(cmd)}  (journal : {log.name})")
+        log.info(f"GPU {gpu} : {' '.join(cmd)}  (journal : {log.name})")
         procs.append((gpu, subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT), log))
     failed = []
     for gpu, proc, log in procs:
@@ -394,7 +432,7 @@ def launch_shards(args, out_dir):
             failed.append(gpu)
         log.close()
     if failed:
-        print(f"Échec sur les GPU {failed} : voir log_gpu<k>.txt ; relancer avec --resume {out_dir}")
+        log.error(f"Échec sur les GPU {failed} : voir log_gpu<k>.txt ; relancer avec --resume {out_dir}")
 
 
 def main(argv=None):
@@ -430,7 +468,8 @@ def main(argv=None):
             sys.exit("Runs non comparables (leurs résultats seraient agrégés) :\n  " + "\n  ".join(diffs)
                      + "\nLancer un pruning par groupe de runs, ou --allow_mixed pour passer outre.")
         first = configs[0]
-        name = args.name or f"{dataset_tag(first['dataset']['name'])}_{first['args']['arch']}_{args.mode}_{datetime.now():%Y%m%d_%H%M%S}"
+        tag = "_random" if args.random_baseline else ""
+        name = args.name or f"{dataset_tag(first['dataset']['name'])}_{first['args']['arch']}_{args.mode}{tag}_{datetime.now():%Y%m%d_%H%M%S}"
         out_dir = os.path.join(args.out_dir, name)
         os.makedirs(out_dir)
         args.run_dirs = [os.path.abspath(d) for d in args.run_dirs]
@@ -453,7 +492,7 @@ def main(argv=None):
         with open(os.path.join(out_dir, "config.json"), "w") as f:
             json.dump(config, f, indent=2, ensure_ascii=False)
         if args.prepare:
-            print(f"Préparé : {out_dir}")
+            log.info(f"Préparé : {out_dir}")
             return
         if args.gpus:
             launch_shards(args, out_dir)
@@ -465,10 +504,11 @@ def main(argv=None):
     path = results_path(out_dir, shard)
     rows = read_results(path)                         # lignes de ce processus
     done = {row_key(r) for r in read_all_results(out_dir)}
-    print(f"Pruning : {out_dir}{f'  (part {shard[0] + 1}/{shard[1]})' if shard else ''}\n"
-          f"mode={args.mode}  param={args.param}  layers={args.layers}  "
-          f"method={args.method}  criterion={args.criterion}  p={args.p}"
-          + (f"  ({len(done)} lignes déjà faites)" if done else ""))
+    log.info(f"Pruning : {out_dir}{f'  (part {shard[0] + 1}/{shard[1]})' if shard else ''}\n"
+             f"mode={args.mode}  param={args.param}  layers={args.layers}  "
+             f"method={args.method}{' (contrôle aléatoire)' if getattr(args, 'random_baseline', False) else ''}  "
+             f"criterion={args.criterion}  scope={getattr(args, 'scope', 'layer')}  p={args.p}"
+             + (f"  ({len(done)} lignes déjà faites)" if done else ""))
 
     try:
         with tf.device(args.device):
@@ -490,8 +530,8 @@ def finish(out_dir, expected=False):
         modes = ["pre", "post"] if a["mode"] == "both" else [a["mode"]]
         n = len(a["run_dirs"]) * len(a["p"]) * sum(1 if m == "pre" else a["repeats"] for m in modes)
         if len(rows) < n:
-            print(f"Attention : {len(rows)} lignes sur {n} attendues dans {out_dir} ; relancer les "
-                  f"parts manquantes (même commande, elles reprennent), puis --finish.")
+            log.warning(f"Attention : {len(rows)} lignes sur {n} attendues dans {out_dir} ; relancer les "
+                        f"parts manquantes (même commande, elles reprennent), puis --finish.")
     if not rows:
         return
     if glob.glob(os.path.join(out_dir, "results_part*.csv")):
@@ -500,12 +540,12 @@ def finish(out_dir, expected=False):
         rows_sorted = sorted(rows, key=lambda r: (r["run"], order.get(r["mode"], 2), float(r["p"]), int(r["repeat"])))
         write_results(os.path.join(out_dir, "results_all.csv"), rows_sorted)
     summary = summarize(rows, out_dir)
-    print(f"\n{'mode':>5} {'p':>5} {'n':>3} {'médiane':>8} {'q05':>7} {'q95':>7}")
+    log.info(f"\n{'mode':>5} {'p':>5} {'n':>3} {'médiane':>8} {'q05':>7} {'q95':>7}")
     for s in summary:
-        print(f"{s['mode']:>5} {s['p']:>5.2f} {s['n']:>3} {s['median']:>8.4f} {s['q05']:>7.4f} {s['q95']:>7.4f}")
+        log.info(f"{s['mode']:>5} {s['p']:>5.2f} {s['n']:>3} {s['median']:>8.4f} {s['q05']:>7.4f} {s['q95']:>7.4f}")
     extra = ", results_all.csv (toutes les parts)" if os.path.exists(os.path.join(out_dir, "results_all.csv")) else ""
-    print(f"\nRésultats : {out_dir}/results*.csv, summary.csv{extra}")
-    print(f"Figures   : python plot_results.py pruning {out_dir}")
+    log.info(f"\nRésultats : {out_dir}/results*.csv, summary.csv{extra}")
+    log.info(f"Figures   : python plot_results.py pruning {out_dir}")
 
 
 if __name__ == "__main__":

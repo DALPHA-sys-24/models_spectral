@@ -40,8 +40,8 @@ L = tf.keras.layers
 # Clés de "layers" : un indice ("0"), un intervalle ("1-5", bornes incluses) ou "*".
 # Les règles s'appliquent dans l'ordre : default, puis "*", puis chaque clé qui contient
 # l'indice. Sans configuration : valeurs par défaut de SpecCnn2D (tout est entraîné).
-# Une même configuration donne le même montage en 1D et en 2D : les valeurs par défaut de
-# SpecCnn2D (initialiseurs, L1) sont aussi données à SpecCnn1D (voir _defaults_like_2d).
+# Une même configuration donne le même montage en 1D et en 2D : SpecCnn1D et SpecCnn2D ont les
+# mêmes valeurs par défaut (initialiseurs, L1), définies une seule fois dans layers/base.py.
 
 _DEFAULT_CONFIG: Dict[str, Any] = {"default": {}, "layers": {}}
 _CONFIG: Dict[str, Any] = copy.deepcopy(_DEFAULT_CONFIG)
@@ -132,28 +132,6 @@ def _next_conv(kind: str, **info) -> Dict[str, Any]:
     return kwargs
 
 
-def _defaults_like_2d(kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Complète les arguments d'une SpecCnn1D avec les valeurs par défaut de SpecCnn2D.
-
-    SpecCnn1D initialise un lambda_in entraîné en glorot_uniform (valeurs proches de 0) et n'a
-    pas de L1 par défaut ; SpecCnn2D part de 1 et met une L1(1e-2). Sans cet alignement, une
-    même configuration ne donnerait pas le même modèle sur des signaux et sur des images.
-    Ce que la configuration fixe explicitement n'est pas modifié.
-    """
-    init = tf.keras.initializers
-    for weight, trained, frozen in [("lambda_in", 1.0, init.Ones), ("lambda_out", 0.0, init.Zeros),
-                                    ("alpha", 1.0, init.Ones)]:
-        if kwargs.get(f"trainable_{weight}", True):
-            kwargs.setdefault(f"{weight}_initializer", init.TruncatedNormal(mean=trained, stddev=0.05))
-        else:
-            kwargs.setdefault(f"{weight}_initializer", frozen())
-    for weight in ("lambda_in", "lambda_out"):
-        if kwargs.get(f"trainable_{weight}", True):
-            kwargs.setdefault(f"{weight}_regularizer", tf.keras.regularizers.L1(1e-2))
-    return kwargs
-
-
 def _spectral_conv(x, filters, kernel, stride, groups, phi_initializer, settings):
     """SpecCnn2D pour une image (batch, H, W, C), SpecCnn1D pour un signal (batch, T, C)."""
     kwargs = {"phi_initializer": phi_initializer}
@@ -161,7 +139,6 @@ def _spectral_conv(x, filters, kernel, stride, groups, phi_initializer, settings
     layer = SpecCnn2D
     if len(x.shape) == 3:
         layer = SpecCnn1D
-        kwargs = _defaults_like_2d(kwargs)
     return layer(filters, kernel, strides=stride, padding="same", use_bias=False,
                  groups=groups, **kwargs)(x)
 

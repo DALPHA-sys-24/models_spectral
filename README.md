@@ -16,6 +16,9 @@ pip install -e .                       # le paquet specprune et les commandes sp
 `pip install -e .` est facultatif : les scripts de la racine marchent sans, lancés depuis
 `models_spectral/`. Avec, on peut écrire `specprune-train ...` (= `python run_experiment.py ...`)
 de n'importe quel dossier, et `import specprune` dans tout script ou notebook.
+`pyproject.toml` accepte TensorFlow 2.15 à 2.21 : sur Lyra, `pip install -e . --no-deps` après les
+modules garde la version du module (TensorFlow 2.15) ; les fichiers `requirements_*.txt` fixent
+la version exacte de la machine locale.
 
 ## Arborescence
 
@@ -29,7 +32,7 @@ models_spectral/
 ├── bench_memory.py          mémoire des couches spectrales          (= specprune-bench)
 ├── plan_experiments.py      série découpée en tâches (Slurm, local) (= specprune-plan)
 ├── specprune/               le paquet (les scripts ci-dessus n'en sont que des raccourcis)
-│   ├── layers/                  couches SpecCnn1D et SpecCnn2D
+│   ├── layers/                  couches SpecCnn1D et SpecCnn2D (code commun : base.py)
 │   ├── models/                  architectures (registre, ResNet, MobileNet, AgentNetwork)
 │   ├── data.py                  datasets images et signaux, normalisation, tf.data
 │   ├── training.py              appareil, optimiseur, compilation (recette d'entraînement)
@@ -123,8 +126,38 @@ Options principales :
 | `--layers` | `trained`, `*`, `0`, `1-5`, `0,3` | couches élaguées (indices comme dans spectral_config) |
 | `--method` | `gradient`, `element`, `mixte` | voir ci-dessus |
 | `--criterion` | `percentile`, `rank` | scores < percentile d'ordre p, ou exactement round(p·n) retirés |
+| `--param` | `lambda_in`, `lambda_out`, `alpha` | poids élagué (voir ci-dessous) |
+| `--scope` | `layer`, `global` | chaque couche perd p, ou un seul seuil pour toutes les couches |
 | `--train` | `phi`, `non_spectral` | post : seuls les phi, ou phi + BatchNorm + tête |
 | `--epochs`, `--lr`, `--repeats` | | post : 20 epochs, lr du run, réentraînements par p |
+
+**Autres couches, autres poids, pruning global.**
+
+```bash
+python pruning.py runs/<run> --layers trained                 # toutes les couches où lambda_in est entraîné
+python pruning.py runs/<run> --layers trained --scope global  # idem, un seul seuil pour toutes
+python pruning.py runs/<run> --param alpha --layers 1-5       # alpha des couches 1 à 5
+python pruning.py runs/<run> --param lambda_out --layers "*"  # lambda_out de toutes les couches
+```
+
+- `--layers trained` (défaut) prend les couches où le poids `--param` est entraîné. Pour élaguer
+  plusieurs couches, il faut donc les entraîner (configuration spectrale, ex. `"0-5":
+  {"trainable_lambda_in": true}`). Des indices (`"*"`, `1-5`) prennent aussi des couches où le poids
+  est figé, mais toutes ses valeurs sont égales et le classement est alors arbitraire (un
+  avertissement le dit).
+- `--scope layer` (défaut) : chaque couche perd la fraction p. `--scope global` : les scores de
+  toutes les couches sont classés ensemble, sans seuil par filtre ni par couche. Les couches
+  importantes perdent moins que p, les autres plus. Pour element et mixte, le score est une
+  moyenne et non une somme, pour comparer des couches de tailles différentes. La colonne
+  `pruned_per_layer` de `results.csv` donne la fraction retirée dans chaque couche.
+- Effet d'une valeur mise à zéro, dans W = alpha·phi·(lambda_in − lambda_out) :
+  - `lambda_in` retire une entrée du filtre ;
+  - `alpha` retire la contribution d'un canal à une sortie ;
+  - `lambda_out` retire seulement la modulation de sortie, car 0 est sa valeur neutre : le noyau
+    redevient phi·lambda_in à cette position.
+  Pour `alpha` et `lambda_out`, les positions classées sont les positions de sortie (gradient,
+  element, mixte s'appliquent de la même façon).
+- `paper_results.py` ne lit que les dossiers `--param lambda_in --scope layer`.
 
 Sorties dans `runs_pruning/<dataset>_<arch>_<mode>_<date>/` : `results.csv` (une ligne par run,
 mode, p et répétition), `summary.csv` (médiane, quantiles 5 % et 95 % par mode et p),
@@ -157,7 +190,24 @@ python plot_results.py pruning runs_pruning/A runs_pruning/B runs_pruning/C --mo
        --labels Gradient Element Mixed --chance 0.1 --out figures/methods   # comparer des méthodes
 python plot_results.py history runs/cifar10_5seeds/seed*                    # entraînement (plusieurs runs : médiane + bande)
 python plot_results.py masks runs_pruning/<dossier> --p 0.2 0.5 0.8         # positions gardées
+python plot_results.py masks runs_pruning/<dossier> --layer 3 --filters 0 1 # couche 3, filtres 0 et 1
+python plot_results.py layers runs_pruning/<dossier> --p 0.5 0.8            # part retirée par couche (--scope global)
+python plot_results.py filters runs_pruning/<dossier> --layer 3 --filters 0 1 2 --p 0.5 0.8 --example 4
 ```
+
+- `masks` : n'importe quelle couche élaguée (`--layer`, nom ou indice de convolution), moyenne sur
+  les filtres ou une ligne par filtre (`--filters`). Pour `lambda_out` et `alpha`, la carte montre
+  les positions de sortie.
+- `layers` : fraction retirée dans chaque couche selon p, médiane sur les runs. En pointillés, la
+  fraction p visée.
+- `filters` : ce que voit le filtre f de la couche k. C'est l'entrée de la couche pour un exemple
+  du test, multipliée par le masque du filtre (lambda_in). Sur la première couche, c'est l'image :
+  un pixel retiré prend la couleur moyenne du dataset. Sur les autres couches, c'est la carte
+  d'activation d'entrée, en moyenne sur les canaux du filtre (`--channel c` pour un canal). C'est
+  la seule figure qui charge le modèle du run.
+
+`pruning.py` enregistre la géométrie des couches élaguées dans `<run>/masks/layers.json`. Pour un
+dossier fait avant cette version, seules les couches à lambda_in entraîné peuvent être tracées.
 
 Tout se règle en option : `--xlabel`, `--ylabel`, `--labels`, `--colors`, `--width_mm` (183 =
 deux colonnes), `--height_mm`, `--font`, `--font_size`, `--line_width`, `--no_markers`,
@@ -181,7 +231,15 @@ dataset et ses dossiers de pruning (pre des trois méthodes, post), puis écrit 
 python paper_results.py                                        # tout, avec runs/ et runs_pruning/
 python paper_results.py --datasets mnist cifar10 --table_p 0.9 --p_show 0 0.5 0.8 0.95
 python paper_results.py --only accuracy table --tag 50ep_x5    # choisir un groupe par son nom
+python paper_results.py --random --table_random                # avec le masque de contrôle (ci-dessous)
 ```
+
+**Masque de contrôle.** `pruning.py --random_baseline` garde la même méthode, retire le même
+nombre de poids ou de pixels, avec la même structure, mais choisis au hasard (scores uniformes
+classés à la place des |lambda_in|, une graine par run, mêmes scores pour tous les p). Le dossier
+s'appelle `<...>_random_<date>`. `paper_results.py --random` ajoute ses courbes (pointillés, mêmes
+couleurs), `--table_random` une colonne « Random » à la table. Sur Slurm :
+`MODE=pre RANDOM_BASELINE=1 sbatch --array=0-14 experiments/slurm/prune.sh`.
 
 Les masques sont recalculés depuis les `lambda_in` des runs avec la fonction de `pruning.py` et
 ses réglages : ce sont les mêmes masques. Aucun modèle n'est évalué ; les précisions sont relues dans les
@@ -345,7 +403,19 @@ pytest tests/test_models.py -m slow     # en plus : tous les modèles, toutes le
 La chaîne complète (`tests/test_pipeline.py`) entraîne deux graines sur des images et sur des
 signaux synthétiques, coupe un run puis le reprend, fait le pruning pré et post, vérifie que le
 travail réparti en deux parties (comme `--gpus`) donne les mêmes résultats, refuse des runs non
-comparables, puis produit les trois figures.
+comparables, puis produit les trois figures. `tests/test_paper.py` vérifie `paper_results.py`
+sur des dossiers construits à la main : nombres de pixels de la table (comparés à des valeurs
+calculées à la main), précisions, colonne du masque de contrôle et fichiers produits.
+
+Intégration continue : `.github/workflows/tests.yml` lance `pytest` à chaque push sur GitHub, sous
+TensorFlow 2.15 (comme Lyra) et 2.21.
+
+## Messages des scripts
+
+Les scripts écrivent leurs messages avec `logging` (logger `specprune`), sur la sortie standard
+comme avant. `SPECPRUNE_LOG_LEVEL=WARNING` ne garde que les avertissements ;
+`SPECPRUNE_LOG_TIME=1` (ou `0`) force l'heure devant chaque ligne, qui est ajoutée par défaut
+dans une tâche Slurm.
 
 ## Format des dossiers
 

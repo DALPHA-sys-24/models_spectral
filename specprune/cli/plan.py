@@ -33,6 +33,9 @@ import sys
 
 from .. import PROJECT_ROOT
 from .common import dataset_tag, parser
+from ..log import get_logger
+
+log = get_logger(__name__)
 
 STAGES = ["train", "prepare", "prune", "finish"]
 GPU_STAGES = {"train", "prune"}
@@ -110,7 +113,11 @@ def build_tasks(plan, python):
         for pr in prunings:
             pr = dict(pr)
             mode, method = pr.get("mode", "pre"), pr.get("method", "element")
-            label = pr.pop("name", f"{mode}_{method}")
+            if pr.get("random_baseline"):   # contrôle : dossier et figure à part
+                method_key = f"{method}_random"
+            else:
+                method_key = method
+            label = pr.pop("name", f"{mode}_{method_key}")
             folder = f"{group}_{label}"
             opts = {"mode": mode, "method": method, "p": p_values, **{k: v for k, v in pr.items()
                                                                        if k not in ("mode", "method")}}
@@ -123,7 +130,7 @@ def build_tasks(plan, python):
             path = os.path.join(prune_dir, folder)
             for k in range(n):
                 tasks["prune"].append(command(python, "pruning.py", "--resume", path, "--shard", f"{k}/{n}"))
-            pruned.append((path, mode, method, label))
+            pruned.append((path, mode, method_key, label))
 
         finish = [command(python, "pruning.py", "--resume", path, "--finish") for path, *_ in pruned]
         finish.append(command(python, "plot_results.py", "history", *run_dirs, "--formats", "pdf", "png"))
@@ -291,14 +298,14 @@ def main(argv=None):
     with open(os.path.join(here, "plan.json"), "w") as f:
         json.dump({**plan, "slurm": slurm, "layout": layout}, f, indent=2, ensure_ascii=False)
 
-    print(f"Plan {plan['name']} : {here}")
+    log.info(f"Plan {plan['name']} : {here}")
     for stage in STAGES:
         per = int(slurm["per_gpu"]) if stage in GPU_STAGES else 1
-        print(f"  {stage:<8} {len(tasks[stage]):>4} tâche(s)"
-              + (f", {math.ceil(len(tasks[stage]) / per)} job(s) GPU" if stage in GPU_STAGES else ""))
-    print(f"\n1. bash {here}/prefetch.sh            (datasets, une fois)\n"
-          f"2. sbatch {here}/soumission.sh      (cluster)\n"
-          f"   ou bash {here}/run_local.sh 1      (cette machine)")
+        log.info(f"  {stage:<8} {len(tasks[stage]):>4} tâche(s)"
+                 + (f", {math.ceil(len(tasks[stage]) / per)} job(s) GPU" if stage in GPU_STAGES else ""))
+    log.info(f"\n1. bash {here}/prefetch.sh            (datasets, une fois)\n"
+             f"2. sbatch {here}/soumission.sh      (cluster)\n"
+             f"   ou bash {here}/run_local.sh 1      (cette machine)")
 
 
 if __name__ == "__main__":

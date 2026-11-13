@@ -18,6 +18,8 @@
 #          méthodes (gradient, element, mixte) ; 3 datasets × 5 runs = 15 tâches
 #          MODE=pre sbatch --array=0-14 experiments/slurm/prune.sh   (METHOD=all)
 #          MODE=pre METHOD=element sbatch --array=0-14 experiments/slurm/prune.sh
+#   contrôle : RANDOM_BASELINE=1 : mêmes méthodes, pixels retirés au hasard (dossiers *_random)
+#          MODE=pre RANDOM_BASELINE=1 sbatch --array=0-14 experiments/slurm/prune.sh
 # --array : la ligne #SBATCH ci-dessus vaut pour post ; en pre, la donner à sbatch (elle
 # remplace celle du fichier). Une tâche hors de la grille s'arrête avec la bonne commande.
 # Relancer des tâches précises est possible (ex. --array=7,12) : chacune saute ce qui est fait.
@@ -33,6 +35,7 @@ MODE=${MODE:-post}            # "pre" ou "post" (MODE=pre sbatch ...)
 if [[ -z "$METHOD" ]]; then
     [[ "$MODE" == "pre" ]] && METHOD="all" || METHOD="element"
 fi
+RANDOM_BASELINE=${RANDOM_BASELINE:-0}   # 1 : masque de contrôle (pruning.py --random_baseline)
 POST_EPOCHS=20               # post : epochs de réentraînement des phi (même lr que le run)
 
 if [[ "$MODE" != "pre" && "$MODE" != "post" ]]; then
@@ -136,6 +139,10 @@ export TF_CPP_MIN_LOG_LEVEL=2
 exit_code=0
 for M in "${METHODS[@]}"; do
     NAME="${GROUP}_${MODE}_${M}"     # un dossier par méthode
+    EXTRA=()
+    if [[ "$RANDOM_BASELINE" == "1" ]]; then
+        NAME="${NAME}_random"; EXTRA=(--random_baseline)
+    fi
     # Le dossier du pruning est créé une seule fois (verrou : les tâches démarrent en même temps)
     (
         flock 9
@@ -147,6 +154,7 @@ for M in "${METHODS[@]}"; do
                 --epochs "$POST_EPOCHS" \
                 --out_dir "$PRUNING_DIR" \
                 --name "$NAME" \
+                "${EXTRA[@]}" \
                 --prepare
         fi
     ) 9> "$PRUNING_DIR/.$NAME.lock"

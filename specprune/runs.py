@@ -72,6 +72,16 @@ def lambda_in_file(layer, conv_index: int) -> Dict:
             "padded_grid": grid, "padding": padding, "input_hw": size, "groups": layer.groups}
 
 
+def layer_geometry(layer, conv_index: int) -> Dict:
+    """
+    lambda_in_file + grille de sortie (output_grid : [Oh, Ow] ou [O]) : de quoi remettre en image
+    un masque de lambda_in (positions d'entrée) comme de lambda_out / alpha (positions de sortie).
+    """
+    meta = lambda_in_file(layer, conv_index)
+    meta["output_grid"] = [layer._O] if isinstance(layer, SpecCnn1D) else [layer._Oh, layer._Ow]
+    return meta
+
+
 # --- Sauvegardes pendant un run ----------------------------------------------------
 
 def save_lambda_in(agent, folder: str) -> None:

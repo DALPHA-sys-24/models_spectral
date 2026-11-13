@@ -114,3 +114,53 @@ def test_save_after_freeze(shape, tmp_path):
     other.load_weights(path)
     for a, b in zip(order, other.weights):
         assert np.array_equal(a.numpy(), b.numpy()), a.name
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("method", ["gradient", "element", "mixte"])
+def test_global_scope(shape, method):
+    """Un seul seuil pour les deux couches : p de l'ensemble retiré, mais pas p de chaque couche."""
+    agent, l0, l1, original, *_ = setup(shape)
+    vals = dict(original)
+    vals[l1.name] = vals[l1.name] * 10.0          # couche 1 bien plus forte : elle doit moins perdre
+    rep = compute_masks(agent, 0.5, method=method, values=vals, scope="global")
+    frac = rep.per_layer()
+    assert frac[l0.name] > 0.5 > frac[l1.name]
+    # gradient : chaque poids est un score, donc p de tous les poids est retiré
+    # (element / mixte : p des (filtre, position) ou des positions, pas des poids)
+    if method == "gradient":
+        assert abs(rep.fraction - 0.5) < 0.01
+    # mêmes structures que par couche
+    m = rep.masks[l0.name]
+    if method == "element":
+        assert (m == m[:, :1]).all()
+    if method == "mixte":
+        assert (m == m[:1, :1]).all()
+    for layer in (l0, l1):
+        assert rep.masks[layer.name][~valid_positions(layer)].all()   # padding gardé
+    # par couche (défaut) : chaque couche perd p
+    per_layer = compute_masks(agent, 0.5, method=method, values=vals).per_layer()
+    assert all(abs(v - 0.5) < 0.05 for v in per_layer.values())
+
+
+@pytest.mark.parametrize("param", ["lambda_out", "alpha"])
+def test_prune_output_weights(param):
+    """lambda_out et alpha : positions de sortie, toutes classées ; couches choisies par indice."""
+    configure_spectral({"default": {"trainable_lambda_in": False, "trainable_lambda_out": False,
+                                    "trainable_alpha": False},
+                        "layers": {"0-1": {f"trainable_{param}": True,
+                                           f"{param}_initializer": "random_normal"}}})
+    from specprune.layers import set_fast_path
+    agent = AgentNetwork(arch="spectral_resnet20", num_classes=3)
+    agent(tf.zeros((1, 16, 16, 3)))
+    layers = select_layers(agent, "trained", param)
+    assert len(layers) == 2
+    for method in ("gradient", "element", "mixte"):
+        rep = prune_spectral(agent, 0.3, param=param, method=method)
+        for layer in layers:
+            w, m = getattr(layer, param).numpy(), rep.masks[layer.name]
+            assert m.shape == w.shape and abs((~m).mean() - 0.3) < 0.05
+            assert (w[~m] == 0).all()
+        if method == "mixte":
+            assert (m == m[:1, :1]).all()
+    set_fast_path(True)

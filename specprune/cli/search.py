@@ -51,6 +51,9 @@ import numpy as np
 from .. import PROJECT_ROOT
 from .common import (DEFAULT_SPECTRAL_CONFIG, Formatter, add_device, dataset_tag,
                      resolve_spectral_config)
+from ..log import get_logger
+
+log = get_logger(__name__)
 RESULT_FIELDS = ["trial", "lr", "batch_size", "status", "best_val_accuracy", "best_epoch",
                  "final_val_accuracy", "final_train_accuracy", "test_accuracy",
                  "train_time_s", "run_dir"]
@@ -171,7 +174,7 @@ def run_trial(args, search_dir, lr, bs):
             "--save_weights" if args.save_weights else "--no-save_weights", *args.extra]
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [PROJECT_ROOT, os.environ.get("PYTHONPATH")]))}
     row = {"trial": name, "lr": lr, "batch_size": bs, "run_dir": run_dir}
-    print(f"\n=== Essai {name} ===\n{' '.join(cmd)}", flush=True)
+    log.info(f"\n=== Essai {name} ===\n{' '.join(cmd)}")
     t0 = time.time()
     proc = subprocess.run(cmd, env=env)
     if proc.returncode != 0 or not os.path.exists(os.path.join(run_dir, "metrics.json")):
@@ -211,14 +214,14 @@ def main(argv=None):
 
     results_path = os.path.join(search_dir, "results.csv")
     done = read_results(results_path)
-    print(f"Recherche : {search_dir}\n{args.arch} | {args.dataset} | {os.path.basename(args.spectral_config)} "
-          f"| {args.optimizer} | {args.epochs} epochs | {len(trials)} essais ({len(done)} déjà faits)")
+    log.info(f"Recherche : {search_dir}\n{args.arch} | {args.dataset} | {os.path.basename(args.spectral_config)} "
+             f"| {args.optimizer} | {args.epochs} epochs | {len(trials)} essais ({len(done)} déjà faits)")
 
     for i, (lr, bs) in enumerate(trials, 1):
         name = trial_name(lr, bs)
         if name in done and done[name]["status"] == "ok":
             continue
-        print(f"\n[{i}/{len(trials)}]", end="")
+        log.info(f"\n[{i}/{len(trials)}]")
         done[name] = run_trial(args, search_dir, lr, bs)
         rows = [done[trial_name(*t)] for t in trials if trial_name(*t) in done]
         write_results(results_path, rows)
@@ -230,14 +233,14 @@ def main(argv=None):
 
     # Tableau final trié par le critère choisi
     ok.sort(key=lambda r: score(r, args.metric), reverse=True)
-    print(f"\nRésultats ({args.metric}, {args.epochs} epochs) :")
-    print(f"{'lr':>8} {'batch':>6} {'val best':>9} {'val fin':>8} {'train fin':>9} {'temps(s)':>9}")
+    log.info(f"\nRésultats ({args.metric}, {args.epochs} epochs) :")
+    log.info(f"{'lr':>8} {'batch':>6} {'val best':>9} {'val fin':>8} {'train fin':>9} {'temps(s)':>9}")
     for r in ok:
-        print(f"{float(r['lr']):>8g} {int(r['batch_size']):>6} {r['best_val_accuracy']:>9} "
-              f"{r['final_val_accuracy']:>8} {r['final_train_accuracy']:>9} {r['train_time_s']:>9}")
+        log.info(f"{float(r['lr']):>8g} {int(r['batch_size']):>6} {r['best_val_accuracy']:>9} "
+                 f"{r['final_val_accuracy']:>8} {r['final_train_accuracy']:>9} {r['train_time_s']:>9}")
     for r in rows:
         if r["status"] != "ok":
-            print(f"{float(r['lr']):>8g} {int(r['batch_size']):>6}  {r['status']}")
+            log.info(f"{float(r['lr']):>8g} {int(r['batch_size']):>6}  {r['status']}")
 
     best = ok[0]
     final_cmd = (f"python run_experiment.py --arch {args.arch} --spectral_config {args.spectral_config} "
@@ -246,8 +249,8 @@ def main(argv=None):
     with open(os.path.join(search_dir, "best.json"), "w") as f:
         json.dump({"metric": args.metric, "epochs": args.epochs, "best": best,
                    "final_training_command": final_cmd}, f, indent=2)
-    print(f"\nMeilleur : lr={float(best['lr']):g}, batch={int(best['batch_size'])} "
-          f"({args.metric} = {best[args.metric]})\nEntraînement complet :\n  {final_cmd}")
+    log.info(f"\nMeilleur : lr={float(best['lr']):g}, batch={int(best['batch_size'])} "
+             f"({args.metric} = {best[args.metric]})\nEntraînement complet :\n  {final_cmd}")
 
 
 if __name__ == "__main__":
