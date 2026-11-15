@@ -120,6 +120,9 @@ def parse_args(argv=None):
     g.add_argument("--scope", choices=SCOPES, default="layer",
                    help="layer : chaque couche perd une fraction p ; global : un seul seuil pour "
                         "toutes les couches visées (--layers)")
+    g.add_argument("--allow_frozen", action="store_true",
+                   help="--scope global : accepter des couches où --param n'est pas entraîné "
+                        "(refusé par défaut : le seuil commun viderait les couches entraînées)")
     g.add_argument("--include_padding", action="store_true",
                    help="classer aussi les positions de padding de lambda_in")
     g.add_argument("--random_baseline", action=argparse.BooleanOptionalAction, default=False,
@@ -306,7 +309,7 @@ def prune_run(args, run_index, run_dir, out_dir, done, rows, path):
         log.info(f"  Masque de contrôle : scores aléatoires (graine {random_seed}) au lieu de |{args.param}|")
     original, reports = masks_for(agent, args.p, [l.name for l in targets], args.param, args.method,
                                   args.criterion, args.include_padding, random_seed,
-                                  getattr(args, "scope", "layer"))
+                                  getattr(args, "scope", "layer"), getattr(args, "allow_frozen", False))
     if all(np.ptp(v) == 0 for v in original.values()):
         log.warning(f"  Attention : toutes les valeurs de {args.param} sont égales (poids non entraîné) : "
                     "le classement par magnitude est arbitraire.")

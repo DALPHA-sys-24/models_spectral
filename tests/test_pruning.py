@@ -164,3 +164,20 @@ def test_prune_output_weights(param):
         if method == "mixte":
             assert (m == m[:1, :1]).all()
     set_fast_path(True)
+
+
+def test_global_refuses_frozen_layers():
+    """Pruning global entre une couche entraînée et une couche figée : refusé sauf allow_frozen."""
+    from specprune.layers import set_fast_path
+    set_fast_path(False)                       # couches figées modifiables (comme pruning.py --layers)
+    try:
+        agent = build((16, 16, 3))             # lambda_in entraîné dans les couches 0 et 1 seulement
+        with pytest.raises(ValueError, match=r"couches \[2\]"):
+            compute_masks(agent, 0.5, layers="0-2", scope="global")
+        rep = compute_masks(agent, 0.5, layers="0-2", scope="global", allow_frozen=True)
+        names = [l.name for l in spectral_layers(agent)[:3]]
+        assert rep.per_layer()[names[2]] == 0.0    # la couche figée (valeurs 1) ne perd rien
+        compute_masks(agent, 0.5, layers="0-2")    # par couche : accepté
+        compute_masks(agent, 0.5, scope="global")  # couches entraînées seulement : accepté
+    finally:
+        set_fast_path(True)

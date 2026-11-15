@@ -217,7 +217,7 @@ def compute_masks(agent, p: float, layers: LayerSpec = "trained", param: str = "
                   method: str = "element", criterion: str = "percentile",
                   include_padding: bool = False,
                   values: Optional[Dict[str, np.ndarray]] = None,
-                  scope: str = "layer") -> PruneReport:
+                  scope: str = "layer", allow_frozen: bool = False) -> PruneReport:
     """
     Calcule les masques du pruning d'ordre p sans modifier le modèle.
 
@@ -225,6 +225,10 @@ def compute_masks(agent, p: float, layers: LayerSpec = "trained", param: str = "
              (permet de classer des valeurs d'origine après un premier pruning, ou une médiane).
     scope  : "layer" (défaut) chaque couche est élaguée de p séparément ; "global" un seul seuil
              pour toutes les couches visées (global_masks).
+    allow_frozen : scope="global" refuse par défaut des couches où `param` n'est pas entraîné :
+             leurs valeurs constantes (1 pour lambda_in et alpha, 0 pour lambda_out) ne sont pas
+             des scores, et le seuil commun viderait les couches entraînées (les |w| poussés vers 0
+             par la L1 passent tous sous le seuil) sans rien retirer des couches figées.
     """
     if not 0.0 <= p <= 1.0:
         raise ValueError(f"p doit être une fraction dans [0, 1], reçu {p}")
@@ -237,6 +241,15 @@ def compute_masks(agent, p: float, layers: LayerSpec = "trained", param: str = "
 
     report = PruneReport(p=p, param=param, method=method, criterion=criterion)
     chosen, items = select_layers(agent, layers, param), []
+    if scope == "global" and not allow_frozen:
+        frozen = [l.name for l in chosen if not getattr(l, f"trainable_{param}")]
+        if frozen:
+            index = {l.name: i for i, l in enumerate(spectral_layers(agent))}
+            raise ValueError(
+                f"pruning global : {param} n'est pas entraîné dans les couches "
+                f"{[index[n] for n in frozen]} ({', '.join(frozen)}). Leurs valeurs constantes ne sont "
+                "pas des scores : le seuil commun retirerait d'abord tout ce qui est entraîné. "
+                "Utiliser --layers trained, ou --allow_frozen pour passer outre.")
     for layer in chosen:
         w = values[layer.name] if values is not None else _weight(layer, param).numpy()
         if w.ndim != 3:  # sans structure (filtre, canal, position) : une ligne par filtre
@@ -427,7 +440,7 @@ def freeze_spectral(agent, train: str = "phi") -> Dict[str, int]:
 def masks_for(agent, p_values: Sequence[float], layers: LayerSpec = "trained",
               param: str = "lambda_in", method: str = "element", criterion: str = "percentile",
               include_padding: bool = False, random_seed: Optional[int] = None,
-              scope: str = "layer"):
+              scope: str = "layer", allow_frozen: bool = False):
     """
     Valeurs d'origine des couches visées et masques de chaque p, classés sur ces valeurs.
 
@@ -441,7 +454,7 @@ def masks_for(agent, p_values: Sequence[float], layers: LayerSpec = "trained",
     original = get_spectral_values(agent, param, names)
     ranked = original if random_seed is None else random_scores(original, random_seed)
     reports = {p: compute_masks(agent, p, names, param, method, criterion, include_padding,
-                                values=ranked, scope=scope) for p in p_values}
+                                values=ranked, scope=scope, allow_frozen=allow_frozen) for p in p_values}
     return original, reports
 
 
