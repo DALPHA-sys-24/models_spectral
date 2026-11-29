@@ -4,12 +4,13 @@ specprune : modèles à convolutions spectrales, runs, pruning d'ordre p de lamb
     specprune.layers     couches SpecCnn1D / SpecCnn2D
     specprune.models     architectures (ResNet, MobileNet), configuration spectrale par couche
     specprune.data       datasets images et signaux
-    specprune.training   appareil, optimiseur, compilation
+    specprune.training   appareil, optimiseur, compilation, un run complet (runner)
+    specprune.tuning     recherche d'hyperparamètres (scripts/tune.py, train --model_tuner)
     specprune.runs       enregistrement et rechargement d'un run
     specprune.checks     vérifications avant un lancement (configuration, runs comparables)
     specprune.prune      pruning d'ordre p, gel des poids spectraux (post-training)
     specprune.plotting   figures de publication
-    specprune.cli        scripts en ligne de commande (train, search, prune, plot, bench)
+    specprune.cli        commandes (train, tune, prune, plot, paper, plan, bench)
 """
 import os
 

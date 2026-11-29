@@ -1,0 +1,6 @@
+# Réglages propres à MNIST-1D (voir cifar10.yaml) : signaux de longueur 40, SpecCnn1D
+description: MNIST-1D (Greydanus 2020), 4 000 + 1 000 signaux de longueur 40, 10 classes
+epochs: 100
+augment: crop
+crop_pad: 4
+chance: 0.1

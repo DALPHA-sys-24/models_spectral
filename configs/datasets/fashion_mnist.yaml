@@ -1,0 +1,4 @@
+# Réglages propres à Fashion-MNIST (voir cifar10.yaml)
+defaults: mnist
+description: Fashion-MNIST, 60 000 + 10 000 vêtements 28x28 en niveaux de gris, 10 classes
+augment: crop_flip

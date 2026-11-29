@@ -12,16 +12,19 @@ dependencies = [
     "tensorflow>=2.15,<2.22",   # 2.15 : module du cluster Lyra (Keras 2) ; 2.16+ : Keras 3
     "numpy>=1.26",
     "matplotlib>=3.8",
+    "pyyaml>=6",                 # configs/*.yaml (sans PyYAML : lecteur intégré, utils/configio.py)
 ]
 
 [project.optional-dependencies]
 gpu = ["tensorflow[and-cuda]>=2.15,<2.22"]
 notebook = ["notebook>=7", "ipykernel>=6"]
 test = ["pytest>=7"]
+tune = ["optuna>=3.4"]
 
 [project.scripts]
+specprune = "specprune.__main__:main"
 specprune-train = "specprune.cli.train:main"
-specprune-search = "specprune.cli.search:main"
+specprune-tune = "specprune.cli.tune:main"
 specprune-prune = "specprune.cli.prune:main"
 specprune-plot = "specprune.cli.plot:main"
 specprune-bench = "specprune.cli.bench:main"

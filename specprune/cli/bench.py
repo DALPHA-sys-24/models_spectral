@@ -16,16 +16,15 @@ le script le mesure pour un pas d'entraînement complet, avec et sans XLA (--jit
 
 Exemples :
     # cifar10, ResNet-20 spectral : tableau par couche et pic mesuré pour 64, 128 et 256
-    python bench_memory.py --dataset cifar10 --arch spectral_resnet20 --batch_size 64 128 256
+    python scripts/bench.py --dataset cifar10 --arch spectral_resnet20 --batch_size 64 128 256
 
     # sans télécharger de données : forme d'entrée donnée directement
-    python bench_memory.py --input_shape 32 32 3 --num_classes 10 --arch spectral_resnet20
+    python scripts/bench.py --input_shape 32 32 3 --num_classes 10 --arch spectral_resnet20
 
     # signal 1D, configuration spectrale choisie, sans mesure (CPU)
-    python bench_memory.py --input_shape 40 1 --arch spectral_resnet20 --device /CPU:0
+    python scripts/bench.py --input_shape 40 1 --arch spectral_resnet20 --device /CPU:0
 """
 import csv
-import os
 import sys
 import time
 
@@ -36,7 +35,7 @@ from ..models import AgentNetwork, available_models, configure_spectral
 from ..runs import spectral_layers
 from ..training import setup_device
 from .common import DEFAULT_SPECTRAL_CONFIG, add_device, parser, resolve_spectral_config
-from ..log import get_logger
+from ..utils.log import get_logger
 
 log = get_logger(__name__)
 
@@ -44,7 +43,7 @@ BYTES = 4  # float32
 
 
 def parse_args(argv=None):
-    p = parser(__doc__)
+    p = parser(__doc__, "bench")
     g = p.add_argument_group("modèle")
     g.add_argument("--arch", default="spectral_resnet20", choices=available_models())
     g.add_argument("--width", type=float, default=1.0)

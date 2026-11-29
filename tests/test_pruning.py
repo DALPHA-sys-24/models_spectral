@@ -5,6 +5,8 @@ zéro), réassignation de valeurs.
 
     pytest tests/test_pruning.py
 """
+import json
+
 import numpy as np
 import pytest
 import tensorflow as tf
@@ -169,7 +171,7 @@ def test_prune_output_weights(param):
 def test_global_refuses_frozen_layers():
     """Pruning global entre une couche entraînée et une couche figée : refusé sauf allow_frozen."""
     from specprune.layers import set_fast_path
-    set_fast_path(False)                       # couches figées modifiables (comme pruning.py --layers)
+    set_fast_path(False)                       # couches figées modifiables (comme scripts/prune.py --layers)
     try:
         agent = build((16, 16, 3))             # lambda_in entraîné dans les couches 0 et 1 seulement
         with pytest.raises(ValueError, match=r"couches \[2\]"):
@@ -181,3 +183,37 @@ def test_global_refuses_frozen_layers():
         compute_masks(agent, 0.5, scope="global")  # couches entraînées seulement : accepté
     finally:
         set_fast_path(True)
+
+
+def test_method_registry():
+    """Méthode ajoutée au registre : utilisable par layer_mask et global_masks comme les autres."""
+    from specprune import prune as pr
+    from specprune.prune import methods as registry
+    rng = np.random.default_rng(0)
+    w, valid = rng.normal(size=(4, 3, 20)), np.ones((4, 3, 20), bool)
+    try:
+        pr.register_method("canal", (0,), False, "canal-position commun aux filtres")
+        assert "canal" in pr.method_names()
+        keep = pr.layer_mask(w, valid, 0.5, "canal", "rank")
+        assert (keep == keep[:1]).all()                      # même masque pour tous les filtres
+        assert keep[0].sum() == 30                            # 60 (canal, position), moitié gardée
+        g = pr.global_masks([(w, valid)], 0.5, "canal", "rank")[0]
+        assert (g == keep).all()                              # une couche : même classement
+    finally:
+        registry._METHODS.pop("canal", None)
+    with pytest.raises(ValueError):
+        pr.layer_mask(w, valid, 0.5, "inconnue", "rank")
+
+
+def test_prune_config_roundtrip():
+    """PruneConfig : JSON aller-retour, anciens config.json (clés absentes ou retirées), validation."""
+    from specprune.prune import PruneConfig
+    cfg = PruneConfig(run_dirs=["a"], mode="both", p=[0, 0.5], repeats=2, scope="global")
+    assert PruneConfig.from_dict(json.loads(json.dumps(cfg.to_dict()))) == cfg
+    assert cfg.n_rows() == 2 + 4
+    old = {"run_dirs": ["a"], "mode": "pre", "p": [0.5], "method": "mixte", "gpus": [0], "finish": False}
+    cfg = PruneConfig.from_dict(old)
+    assert (cfg.scope, cfg.random_baseline, cfg.allow_frozen, cfg.method) == ("layer", False, False, "mixte")
+    for bad in ({"p": [1.5]}, {"method": "x"}, {"scope": "x"}, {"mode": "x"}):
+        with pytest.raises(ValueError):
+            PruneConfig(**bad)

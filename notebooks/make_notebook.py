@@ -13,7 +13,7 @@ cells = []
 
 cells.append(md(r"""# Analyse de `lambda_in` et pruning d'ordre p, sur tous les runs d'un groupe
 
-Ce notebook est la version visuelle de `python pruning.py <runs> --mode pre`. Il utilise les mêmes fonctions de `specprune` (`load_run`, `masks_for`, `evaluate_pruned`) : pour les mêmes paramètres, il donne **les mêmes masques et les mêmes précisions** que `pruning.py`.
+Ce notebook est la version visuelle de `python scripts/prune.py <runs> --mode pre`. Il utilise les mêmes fonctions de `specprune` (`load_run`, `masks_for`, `evaluate_pruned`) : pour les mêmes paramètres, il donne **les mêmes masques et les mêmes précisions** que `scripts/prune.py`.
 
 1. Chargement de **tous les runs** d'un dossier de `runs/` (les graines `seed*/` lancées avec `--n_runs`), et des mêmes données que l'entraînement.
 2. Distribution des `lambda_in` : médiane et bande 5 à 95 % sur les runs, pour tous les filtres et canaux, et pour un filtre (`FILTER`). Puis la même chose position par position (carte ou profil temporel).
@@ -29,7 +29,7 @@ cells.append(code(r'''# Dossier dans runs/ : un groupe lancé avec --n_runs (sou
 GROUP_DIR = None
 RUNS_ROOT = "../runs"        # le notebook est dans notebooks/ : les runs sont dans ../runs
 
-# Pruning : mêmes options que pruning.py (--p, --layers, --method, --criterion, --include_padding)
+# Pruning : mêmes options que scripts/prune.py (--p, --layers, --method, --criterion, --include_padding)
 P_VALUES = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
 # "gradient" : par filtre, percentile sur tous les |w| du filtre (poids par poids)
 # "element"  : par filtre, score d'un pixel = somme des |w| sur les canaux ; pixel retiré pour tous ses canaux
@@ -96,7 +96,7 @@ if PROJECT_DIR is not None and PROJECT_DIR not in sys.path:
 for name in [m for m in sys.modules if m == "specprune" or m.startswith("specprune.")]:
     del sys.modules[name]  # recharge specprune si une ancienne version était déjà importée
 try:
-    # mêmes fonctions que pruning.py
+    # mêmes fonctions que scripts/prune.py
     from specprune.prune import assign_spectral_weights, evaluate_pruned, masks_for, select_layers
     from specprune.runs import load_run, load_run_data, spectral_layers, test_dataset, valid_positions
     from specprune.training import compile_agent, recipe_from_run
@@ -355,7 +355,7 @@ else:
     colorbar(fig, im, [ax], f"Median |{LAMBDA}|")
 publish(fig, "lambda_in_spatial")'''))
 
-cells.append(md("## 3. Dégradation du masque selon p, pour les trois méthodes\n\nMasques de `pruning.py` (mêmes fonctions), calculés dans chaque run sur ses valeurs entraînées. Couleur = part des `lambda_in` gardés à chaque position d'entrée (bleu = tout gardé, orange = tout retiré). Avec `mixte`, une position est gardée ou retirée pour tous les filtres ; avec `element` et `gradient`, chaque filtre a ses propres positions, d'où une dégradation progressive sur l'ensemble des filtres. `MASK_RUN` choisit le run montré (`None` = moyenne sur les runs)."))
+cells.append(md("## 3. Dégradation du masque selon p, pour les trois méthodes\n\nMasques de `scripts/prune.py` (mêmes fonctions), calculés dans chaque run sur ses valeurs entraînées. Couleur = part des `lambda_in` gardés à chaque position d'entrée (bleu = tout gardé, orange = tout retiré). Avec `mixte`, une position est gardée ou retirée pour tous les filtres ; avec `element` et `gradient`, chaque filtre a ses propres positions, d'où une dégradation progressive sur l'ensemble des filtres. `MASK_RUN` choisit le run montré (`None` = moyenne sur les runs)."))
 cells.append(code(r'''# KEPT[m][p] : part gardée par canal, (runs, C/groups, T) ou (runs, C/groups, H, W), moyenne sur les filtres
 # KEPT_F[m][p] : masque du filtre FILTER, même forme
 KEPT, KEPT_F, FRACTION = {}, {}, {}
@@ -494,7 +494,7 @@ else:
         print(f"Exemple {idx} (classe {class_names[y_test[idx]]})")
         publish(fig, f"data_example{idx}_{IMAGE_MASK}")'''))
 
-cells.append(md("## 5. Précision du modèle élagué : les trois méthodes sur une même figure\n\nPour chaque run, chaque méthode et chaque *p* : masques appliqués aux valeurs d'origine, puis évaluation sur le test du run, comme `pruning.py --mode pre`. Courbe = médiane des runs, bande = quantiles 5 et 95 %, pointillés = hasard. Chaque modèle est remis à ses valeurs entraînées après chaque méthode."))
+cells.append(md("## 5. Précision du modèle élagué : les trois méthodes sur une même figure\n\nPour chaque run, chaque méthode et chaque *p* : masques appliqués aux valeurs d'origine, puis évaluation sur le test du run, comme `scripts/prune.py --mode pre`. Courbe = médiane des runs, bande = quantiles 5 et 95 %, pointillés = hasard. Chaque modèle est remis à ses valeurs entraînées après chaque méthode."))
 cells.append(code(r'''ROWS = []
 if EVALUATE:
     with tf.device(DEVICE):

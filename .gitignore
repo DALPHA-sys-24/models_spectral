@@ -16,11 +16,13 @@ env/
 .ipynb_checkpoints/
 
 # --- Résultats des expériences (lourds, régénérables) ---
-# runs/ : dossiers de run_experiment.py (config, poids, lambda_in, runs_summary.csv)
-# runs_search/ : recherches de search_hparams.py ; runs_pruning/ : résultats de pruning.py
+# runs/ : dossiers de scripts/train.py (config, poids, lambda_in, runs_summary.csv)
+# runs_tuning/ : recherches de scripts/tune.py ; runs_pruning/ : résultats de scripts/prune.py
 runs/
 runs_search/
+runs_tuning/
 runs_pruning/
+paper_figures/
 jobs/
 *.weights.h5
 *.h5
@@ -28,7 +30,7 @@ jobs/
 
 # --- Données (datasets téléchargés ou fichiers locaux) ---
 # Les datasets téléchargés vont dans ~/.keras/datasets/, hors du projet.
-data/
+/data/
 *.npz
 *.pkl
 

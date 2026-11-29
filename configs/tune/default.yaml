@@ -1,0 +1,40 @@
+# python scripts/tune.py --dataset mnist --arch spectral_resnet20        (ce fichier, par défaut)
+# puis : python scripts/train.py --dataset mnist --arch spectral_resnet20 --model_tuner
+# Clés : options de scripts/train.py (recette de base des essais) et de la recherche (scripts/tune.py -h).
+
+# Recette de base : les valeurs non cherchées sont reprises telles quelles dans tuned_params.yaml
+spectral_config: default
+optimizer: sgd
+momentum: 0.9
+schedule: cosine
+epochs: 15                 # durée d'un essai (l'entraînement final garde son --epochs)
+val_split: 0.1             # validation prise sur le train : les essais ne voient jamais le test
+
+# Recherche
+n_trials: 20               # essais par worker
+metric: val_accuracy
+sampler: tpe               # tpe, random, cmaes (Optuna) ; sans Optuna : aléatoire
+pruner: median             # median, hyperband, none
+pruner_warmup_epochs: 5
+study_seed: 0
+
+# Espace de recherche (syntaxe : specprune/tuning/space.py). Écrire 1.0e-3, pas 1e-3.
+search_space:
+  lr:
+    type: float
+    low: 1.0e-3
+    high: 0.3
+    log: true
+  weight_decay:
+    type: float
+    low: 1.0e-5
+    high: 1.0e-3
+    log: true
+  batch_size:
+    type: categorical
+    choices: [64, 128, 256]
+  label_smoothing:
+    type: float
+    low: 0.0
+    high: 0.15
+    step: 0.05

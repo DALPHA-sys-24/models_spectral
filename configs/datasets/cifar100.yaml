@@ -1,0 +1,4 @@
+# Réglages propres à CIFAR-100 (voir cifar10.yaml)
+defaults: cifar10
+description: CIFAR-100, 50 000 + 10 000 images 32x32 en couleur, 100 classes
+chance: 0.01

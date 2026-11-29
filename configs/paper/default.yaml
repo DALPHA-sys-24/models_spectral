@@ -1,0 +1,8 @@
+# python scripts/paper.py --config default
+# Toute option de scripts/paper.py peut figurer ici (même nom, sans --).
+runs_dir: runs
+pruning_dir: runs_pruning
+out: paper_figures
+methods: [gradient, element, mixte]
+table_p: 0.8
+formats: [pdf, png]

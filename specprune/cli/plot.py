@@ -2,12 +2,12 @@
 Figures de publication à partir des résultats enregistrés.
 
 Cinq figures, chacune réglable en entier en ligne de commande (voir specprune/plotting.py) :
-    pruning   précision test selon p, depuis un ou plusieurs dossiers de pruning.py
+    pruning   précision test selon p, depuis un ou plusieurs dossiers de scripts/prune.py
     history   courbes d'entraînement, depuis un ou plusieurs runs (history.csv)
     masks     part des poids gardés à chaque position, pour n'importe quelle couche élaguée
               (--layer), moyenne sur les filtres ou un filtre par ligne (--filters) ;
               lambda_in : positions d'entrée ; lambda_out, alpha : positions de sortie
-    layers    fraction retirée dans chaque couche selon p (utile avec pruning.py --scope global)
+    layers    fraction retirée dans chaque couche selon p (utile avec scripts/prune.py --scope global)
     filters   ce que voit le filtre f de la couche k après le pruning de lambda_in : l'entrée de
               la couche pour un exemple du test, multipliée par le masque du filtre (seule
               figure qui charge le modèle du run, pour calculer l'entrée de la couche)
@@ -35,13 +35,12 @@ Exemples :
 
 Sans --out, la figure va dans <dossier>/figures/<nom>.{pdf,png} (history : dossier commun des runs).
 """
-import argparse
 import os
 import sys
 
-from .common import Formatter
+from .common import ConfigParser, parser
 from ..plotting import COLORS, Style, plot_filters, plot_history, plot_layers, plot_masks, plot_pruning, save
-from ..log import get_logger
+from ..utils.log import get_logger
 
 log = get_logger(__name__)
 
@@ -68,10 +67,10 @@ def style_args(p):
 
 
 def parse_args(argv=None):
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=Formatter)
-    sub = p.add_subparsers(dest="figure", required=True)
+    p = parser(__doc__, with_config=False)
+    sub = p.add_subparsers(dest="figure", required=True, parser_class=ConfigParser)
 
-    s = sub.add_parser("pruning", formatter_class=Formatter, help="précision test selon p (pruning.py)")
+    s = sub.add_parser("pruning", config_dir="plot", help="précision test selon p (scripts/prune.py)")
     s.add_argument("dirs", nargs="+", help="dossiers de runs_pruning/")
     s.add_argument("--modes", nargs="+", choices=["pre", "post"], default=["pre", "post"])
     s.add_argument("--stat", choices=["median", "mean"], default="median")
@@ -82,7 +81,7 @@ def parse_args(argv=None):
     s.add_argument("--chance", type=float, default=None, help="niveau du hasard (ex. 0.1)")
     style_args(s)
 
-    s = sub.add_parser("history", formatter_class=Formatter, help="courbes d'entraînement (history.csv)")
+    s = sub.add_parser("history", config_dir="plot", help="courbes d'entraînement (history.csv)")
     s.add_argument("runs", nargs="+", help="dossiers de run ou fichiers history.csv")
     s.add_argument("--metrics", nargs="+", default=["accuracy", "val_accuracy"])
     s.add_argument("--labels", nargs="+", default=None, help="un nom par courbe, dans l'ordre")
@@ -94,7 +93,7 @@ def parse_args(argv=None):
                    help="plusieurs runs : une courbe par run au lieu de la médiane et de la bande")
     style_args(s)
 
-    s = sub.add_parser("masks", formatter_class=Formatter, help="part des poids gardés par position (pruning.py)")
+    s = sub.add_parser("masks", config_dir="plot", help="part des poids gardés par position (scripts/prune.py)")
     s.add_argument("dir", help="dossier de runs_pruning/")
     s.add_argument("--run", default=None, help="run du dossier (défaut : le premier)")
     s.add_argument("--layer", default=None, help="couche : nom ou indice de convolution (défaut : la première élaguée)")
@@ -104,7 +103,7 @@ def parse_args(argv=None):
     s.add_argument("--cbar_label", default="Fraction of weights kept")
     style_args(s)
 
-    s = sub.add_parser("layers", formatter_class=Formatter, help="fraction retirée dans chaque couche (pruning.py)")
+    s = sub.add_parser("layers", config_dir="plot", help="fraction retirée dans chaque couche (scripts/prune.py)")
     s.add_argument("dir", help="dossier de runs_pruning/")
     s.add_argument("--mode", choices=["pre", "post"], default="pre")
     s.add_argument("--p", type=float, nargs="+", default=None, help="ordres p affichés (défaut : tous sauf 0 et 1)")
@@ -113,7 +112,7 @@ def parse_args(argv=None):
     s.add_argument("--labels", nargs="+", default=None, help="un nom par courbe (défaut : p = ...)")
     style_args(s)
 
-    s = sub.add_parser("filters", formatter_class=Formatter, help="ce que voit un filtre après le pruning")
+    s = sub.add_parser("filters", config_dir="plot", help="ce que voit un filtre après le pruning")
     s.add_argument("dir", help="dossier de runs_pruning/ (pruning de lambda_in)")
     s.add_argument("--run", default=None, help="run du dossier (défaut : le premier)")
     s.add_argument("--layer", default=None, help="couche : nom ou indice de convolution (défaut : la première élaguée)")

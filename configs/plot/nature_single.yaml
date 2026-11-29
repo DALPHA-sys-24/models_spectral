@@ -1,0 +1,4 @@
+# python scripts/plot.py pruning runs_pruning/<dossier> --config nature_single
+# Une colonne Nature (89 mm), PDF + PNG. Toute option de la figure choisie peut figurer ici.
+width_mm: 89
+formats: [pdf, png]

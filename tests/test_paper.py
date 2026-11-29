@@ -1,5 +1,5 @@
 """
-paper_results.py (specprune.cli.paper) sur des dossiers construits à la main : les nombres de
+scripts/paper.py (specprune.cli.paper) sur des dossiers construits à la main : les nombres de
 pixels de la table (N_used, N_filter) sont comparés à des valeurs calculées à la main, et les
 précisions à la médiane des results.csv. Rapide : aucun modèle n'est construit.
 

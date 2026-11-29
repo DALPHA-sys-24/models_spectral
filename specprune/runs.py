@@ -1,7 +1,7 @@
 """
-Runs : ce que run_experiment.py enregistre, et comment le relire plus tard.
+Runs : ce que scripts/train.py enregistre, et comment le relire plus tard.
 
-Un run est un dossier runs/<dataset>_<arch>_<date>/ (voir run_experiment.py). Pour le réutiliser
+Un run est un dossier runs/<dataset>_<arch>_<date>/ (voir scripts/train.py). Pour le réutiliser
 (pruning, analyse, prédiction), on ne relit pas un fichier .keras : le modèle est reconstruit
 depuis config.json et la copie de spectral_config.json, puis ses poids sont rechargés depuis
 weights.weights.h5. C'est plus robuste qu'un modèle sérialisé, qui dépendrait de la
@@ -22,6 +22,7 @@ import keras
 import numpy as np
 import tensorflow as tf
 
+from .data import tf_slices
 from .models import AgentNetwork, configure_spectral
 from .layers import SpecCnn1D, SpecCnn2D, refresh_classic
 
@@ -139,7 +140,7 @@ def read_config(run_dir: str) -> Dict:
     with open(path) as f:
         config = json.load(f)
     if not isinstance(config.get("dataset"), dict) or "lambda_in_files" not in config:
-        raise ValueError(f"{run_dir} a été produit par une ancienne version de run_experiment.py : "
+        raise ValueError(f"{run_dir} a été produit par une ancienne version de scripts/train.py : "
                          "relancer l'entraînement avec la version actuelle.")
     check_format(config, run_dir)
     return config
@@ -195,7 +196,7 @@ def load_run_data(config: Dict, check: bool = True):
     train, val, test, info = load_dataset(
         args["dataset"], data_path, args.get("augment", "auto"), args.get("train_subset", 0),
         args.get("test_subset", 0), args.get("val_split", 0.0), args.get("image_size", 0),
-        args.get("seed", 42), args.get("modality", "auto"))
+        args.get("seed", 42), args.get("modality", "auto"), args.get("stream", False))
     if check and not np.allclose(info.mean, saved["mean"], atol=1e-4):
         raise ValueError("Les données rechargées n'ont pas la normalisation du run : "
                          "le dataset a changé depuis l'entraînement.")
@@ -204,7 +205,7 @@ def load_run_data(config: Dict, check: bool = True):
 
 def test_dataset(test, info, run_args) -> tf.data.Dataset:
     """Jeu de test tf.data d'un run (batch 512 ; étiquettes one-hot si le run utilisait du label smoothing)."""
-    ds = tf.data.Dataset.from_tensor_slices(test).batch(512).prefetch(tf.data.AUTOTUNE)
+    ds = tf_slices(test).batch(512).prefetch(tf.data.AUTOTUNE)
     if run_args.get("label_smoothing", 0.0):
         ds = ds.map(lambda x, y: (x, tf.one_hot(y, info.num_classes)))
     return ds

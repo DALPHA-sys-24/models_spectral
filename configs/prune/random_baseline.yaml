@@ -1,0 +1,6 @@
+# python scripts/prune.py runs/<groupe>/seed* --config random_baseline --method mixte
+# Masque de contrôle : même structure, pixels choisis au hasard (pré-training).
+mode: pre
+method: element
+random_baseline: true
+p: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]

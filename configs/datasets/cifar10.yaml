@@ -1,0 +1,8 @@
+# Réglages propres à CIFAR-10, appliqués par train et tune avant --config et la ligne de commande
+# (--dataset_config none pour les ignorer). Clés : options de scripts/train.py, plus chance (niveau du
+# hasard, pour les figures de plan) et description.
+description: CIFAR-10, 50 000 + 10 000 images 32x32 en couleur, 10 classes
+epochs: 200                # recette ResNet de la littérature
+augment: crop_flip
+crop_pad: 4
+chance: 0.1

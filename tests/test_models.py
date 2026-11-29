@@ -5,8 +5,8 @@ Couches et modèles.
     pytest tests/test_models.py -m slow            # tous les modèles, toutes les formes
 
 Couches : avec lambda_in = 1, lambda_out = 0, alpha = 1 figés, SpecCnn1D/2D redonnent Conv1D,
-Conv2D et DepthwiseConv2D. Modèles : construits avec configs/classique.json et
-configs/all_spectral.json, sur des images (32x32x3, 28x28x1) et des signaux (128x3, 100x1).
+Conv2D et DepthwiseConv2D. Modèles : construits avec configs/spectral/classique.yaml et
+configs/spectral/all_spectral.yaml, sur des images (32x32x3, 28x28x1) et des signaux (128x3, 100x1).
 """
 import os
 
@@ -66,7 +66,7 @@ def test_layer_config_roundtrip():
 
 
 def _check_model(mode, name, shape):
-    configure_spectral(os.path.join(CONFIGS_DIR, f"{mode}.json"))
+    configure_spectral(os.path.join(CONFIGS_DIR, "spectral", f"{mode}.yaml"))
     agent = AgentNetwork(arch=name, num_classes=10)
     out = agent(tf.random.normal((2,) + shape))
     assert out.shape == (2, 10)
@@ -96,7 +96,7 @@ def test_fast_path_same_as_spectral(shape, arch):
 
     def build(fast):
         set_fast_path(fast)
-        configure_spectral(os.path.join(CONFIGS_DIR, "spectral_config.json"))
+        configure_spectral(os.path.join(CONFIGS_DIR, "spectral", "default.yaml"))
         agent = AgentNetwork(arch=arch, num_classes=10)
         agent(tf.zeros((1,) + shape))
         return agent
@@ -122,7 +122,7 @@ def test_fast_path_same_as_spectral(shape, arch):
 def test_fast_path_refuses_lambda_writes():
     from specprune.prune import apply_masks
     from specprune.runs import spectral_layers
-    configure_spectral(os.path.join(CONFIGS_DIR, "spectral_config.json"))
+    configure_spectral(os.path.join(CONFIGS_DIR, "spectral", "default.yaml"))
     agent = AgentNetwork(arch="spectral_resnet20", num_classes=10)
     agent(tf.zeros((1, 16, 16, 3)))
     layer = spectral_layers(agent)[1]

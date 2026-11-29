@@ -1,0 +1,6 @@
+# python scripts/train.py --config cifar10_resnet20
+# Toute option de scripts/train.py peut figurer ici (même nom, sans --) ; une option donnée en
+# ligne de commande remplace celle du fichier. « defaults: base » reprend configs/train/base.yaml.
+defaults: base
+dataset: cifar10
+epochs: 50                 # au lieu des 200 de configs/datasets/cifar10.yaml

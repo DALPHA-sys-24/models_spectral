@@ -1,0 +1,8 @@
+# python scripts/prune.py runs/<groupe>/seed* --config global_trained
+# Un seul seuil pour toutes les couches où lambda_in est entraîné (scores toujours calculés
+# couche par couche, sur la grille de chaque couche).
+mode: pre
+method: mixte
+layers: trained
+scope: global
+p: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]

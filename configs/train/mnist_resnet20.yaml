@@ -1,0 +1,3 @@
+# python scripts/train.py --config mnist_resnet20   (epochs : configs/datasets/mnist.yaml)
+defaults: base
+dataset: mnist

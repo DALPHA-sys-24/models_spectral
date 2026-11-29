@@ -4,12 +4,12 @@ SpecCnn2D pour des images (batch, H, W, C), SpecCnn1D pour des signaux (batch, T
 se fait d'après la forme de l'entrée : les mêmes architectures servent aux deux.
 """
 import copy
-import json
 import math
 from typing import Any, Dict, List, Union
 
 import tensorflow as tf
 
+from ..utils.configio import load_config
 from ..layers import SpecCnn1D, SpecCnn2D
 
 L = tf.keras.layers
@@ -55,17 +55,17 @@ def configure_spectral(config: Union[None, str, Dict[str, Any]] = None, **defaul
     """
     Fixe la configuration spectrale des modèles (avant leur construction).
 
-        configure_spectral("configs/spectral_config.json")   # fichier JSON
+        configure_spectral("configs/spectral/default.yaml")  # fichier YAML ou JSON
         configure_spectral({"default": {...}, "layers": {...}})
         configure_spectral(trainable_alpha=False)            # règle commune à toutes les couches
         configure_spectral()                                 # valeurs par défaut de SpecCnn2D
     """
     if isinstance(config, str):
-        with open(config) as f:
-            config = json.load(f)
+        config = load_config(config)
     config = copy.deepcopy(config) if config else copy.deepcopy(_DEFAULT_CONFIG)
-    config.setdefault("default", {})
-    config.setdefault("layers", {})
+    config["default"] = config.get("default") or {}
+    # YAML : une clé 0 non entre guillemets est un entier
+    config["layers"] = {str(k): v for k, v in (config.get("layers") or {}).items()}
     config["default"].update(default_kwargs)
     for key, rule in [("default", config["default"])] + list(config["layers"].items()):
         if key != "default":

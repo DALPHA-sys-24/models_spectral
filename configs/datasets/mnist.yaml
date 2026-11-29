@@ -1,0 +1,6 @@
+# Réglages propres à MNIST (voir cifar10.yaml)
+description: MNIST, 60 000 + 10 000 chiffres manuscrits 28x28, 10 classes
+epochs: 50
+augment: crop              # pas de flip pour des chiffres
+crop_pad: 4
+chance: 0.1

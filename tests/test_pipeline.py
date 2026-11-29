@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 import tensorflow as tf
 
+from specprune import training
 from specprune.cli import bench, plan, plot, prune, train
 
 ARCH = "spectral_resnet20"
@@ -100,7 +101,7 @@ def test_resume_interrupted_run(workspace, monkeypatch):
     train.main(["--resume", run, "--device", "/CPU:0", "--verbose", "0"])
     config = json.load(open(os.path.join(run, "config.json")))
     assert "finished_at" in config and len(config["resumed_at"]) == 1
-    assert [int(r["epoch"]) for r in train._read_history(os.path.join(run, "history.csv"))] == [0, 1, 2]
+    assert [int(r["epoch"]) for r in training.read_history(os.path.join(run, "history.csv"))] == [0, 1, 2]
     assert not os.path.exists(os.path.join(run, "backup"))
 
 
@@ -242,7 +243,7 @@ def test_prune_random_baseline(workspace, method):
 
 
 def test_prune_global_and_other_params(workspace):
-    """pruning.py --scope global sur les deux couches entraînées, et --param alpha / lambda_out."""
+    """scripts/prune.py --scope global sur les deux couches entraînées, et --param alpha / lambda_out."""
     out = workspace["root"] / "pruning"
     prune.main(prune_argv(workspace, "global", "--mode", "pre", "--scope", "global"))
     rows = read_csv(out / "global" / "results.csv")

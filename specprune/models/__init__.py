@@ -2,7 +2,7 @@
 Architectures des agents.
 
     from specprune.models import AgentNetwork, available_models, configure_spectral
-    configure_spectral("configs/spectral_config.json")   # poids entraînés, couche par couche
+    configure_spectral("configs/spectral/default.yaml")   # poids entraînés, couche par couche
     agent = AgentNetwork(arch="spectral_resnet32", num_classes=10)
 
 Chaque famille d'architectures a son module (resnet.py, mobilenet.py). Pour en
@@ -12,7 +12,7 @@ puis l'importer ci-dessous.
 Toutes les convolutions sont des SpecCnn2D pour des images (batch, H, W, C), des SpecCnn1D pour
 des signaux (batch, T, C) (specprune.layers) : les
 mêmes architectures servent aux deux. configure_spectral() dit, couche par couche, quels poids elles entraînent ;
-configs/classique.json (lambda_in = 1, lambda_out = 0, alpha = 1 figés) redonne les modèles
+configs/spectral/classique.yaml (lambda_in = 1, lambda_out = 0, alpha = 1 figés) redonne les modèles
 classiques.
 """
 from .registry import available_models, get_backbone, register_model

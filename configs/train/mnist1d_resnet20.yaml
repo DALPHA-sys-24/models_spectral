@@ -1,0 +1,3 @@
+# python scripts/train.py --config mnist1d_resnet20   (signaux : SpecCnn1D ; epochs : configs/datasets/mnist1d.yaml)
+defaults: base
+dataset: mnist1d

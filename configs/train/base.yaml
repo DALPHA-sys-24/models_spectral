@@ -1,0 +1,8 @@
+# Recette commune des fichiers de configs/train/ (repris avec « defaults: base ») ; epochs, augmentation
+# et crop viennent de configs/datasets/<dataset>.yaml.
+arch: spectral_resnet20
+spectral_config: default
+batch_size: 128
+lr: 0.1
+n_runs: 5
+seed: 42

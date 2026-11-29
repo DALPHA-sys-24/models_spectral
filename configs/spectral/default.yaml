@@ -1,0 +1,15 @@
+# Configuration spectrale par défaut (--spectral_config default).
+# La première couche (indice 0) entraîne les filtres phi et lambda_in ; toutes les autres couches
+# ont lambda_in = 1, lambda_out = 0 et alpha = 1 figés (Conv2D classiques, Conv1D pour des signaux).
+# Clés de "layers" : un indice ("0"), un intervalle ("1-5", bornes incluses) ou "*". Les règles
+# s'appliquent dans l'ordre : default, puis "*", puis chaque clé qui contient l'indice.
+description: "Couche 0 : phi + lambda_in entraînés ; autres couches classiques."
+default:
+  trainable_phi: true
+  trainable_lambda_in: false
+  trainable_lambda_out: false
+  trainable_alpha: false
+layers:
+  "0":
+    trainable_lambda_in: true
+    lambda_in_l1: 1.0e-2
