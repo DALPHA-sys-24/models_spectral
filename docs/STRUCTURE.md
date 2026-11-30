@@ -35,7 +35,8 @@ models_spectral/
 │   └── experiments/       séries complètes pour plan (Slurm, local) : serie1
 ├── scripts/               lanceurs : train.py tune.py prune.py plot.py paper.py plan.py bench.py
 │   ├── serie.sh           série complète sur une machine, étape par étape
-│   └── slurm/             tune.sh, train.sh, prune.sh, finish.sh (tableaux Slurm écrits à la main)
+│   └── slurm/             serie.sh (série complète en un sbatch : plan, étapes chaînées, figures) ;
+│                          tune.sh, train.sh, prune.sh, finish.sh (tableaux Slurm écrits à la main)
 ├── specprune/
 │   ├── __main__.py        python -m specprune <commande>
 │   ├── layers/            couches spectrales

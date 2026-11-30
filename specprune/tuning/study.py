@@ -178,7 +178,7 @@ def open_search(backend: str, run_dir: str, space, direction: str, **kw):
     if backend == "auto":
         backend = "optuna" if have_optuna() else "random"
         if backend == "random":
-            log.warning("Optuna n'est pas installé (pip install --user optuna) : recherche aléatoire intégrée, "
+            log.warning("Optuna n'est pas installé (Lyra : ml Optuna/3.5.0-foss-2023a ; ailleurs : pip install optuna) : recherche aléatoire intégrée, "
                         "sans arrêt précoce des essais")
     if backend == "optuna":
         if not have_optuna():

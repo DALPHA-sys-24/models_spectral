@@ -16,7 +16,7 @@
 #   jid=$(sbatch --parsable scripts/slurm/tune.sh)
 #   sbatch --dependency=afterok:$jid scripts/slurm/train.sh     (avec MODEL_TUNER=1 dans train.sh)
 # Une tâche relancée ne refait que ses essais manquants.
-# Sans Optuna (pip install --user optuna), recherche aléatoire intégrée.
+# Optuna : module Optuna/3.5.0-foss-2023a (chargé plus bas).
 # =============================================================================
 DATASETS=("mnist" "fashion_mnist" "cifar10")
 N_WORKERS=2                  # workers par dataset (essais en parallèle sur la même étude)
@@ -55,6 +55,7 @@ ml TensorFlow/2.15.1-foss-2023a-CUDA-12.1.1
 ml matplotlib/3.7.2
 ml Seaborn/0.13.2-gfbf-2023a
 ml scikit-learn/1.3.1-gfbf-2023a
+ml Optuna/3.5.0-foss-2023a
 
 echo "=========================================="
 echo "SPECTRAL : RECHERCHE D'HYPERPARAMETRES"

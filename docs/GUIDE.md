@@ -434,6 +434,14 @@ Avec une section `tune:` dans le fichier (exemple dans `configs/experiments/seri
 non tunées (epochs, arch...). `serie1.yaml` le fait par défaut : tous les datasets sont tunés en
 parallèle (2 workers chacun), et un modèle déjà tuné n'est pas recherché à nouveau.
 
+Sur Lyra, tout en un seul sbatch (plan, datasets, étapes chaînées, puis figures de l'article) :
+
+```bash
+sbatch scripts/slurm/serie.sh                           # serie1 ; sbatch scripts/slurm/serie.sh <autre série>
+```
+
+Ou étape par étape :
+
 ```bash
 python scripts/plan.py serie1                           # configs/experiments/serie1.yaml -> jobs/serie1/
 bash jobs/serie1/prefetch.sh                            # télécharge les datasets (nœud de connexion)
@@ -463,6 +471,7 @@ ml TensorFlow/2.15.1-foss-2023a-CUDA-12.1.1
 ml matplotlib/3.7.2
 ml Seaborn/0.13.2-gfbf-2023a
 ml scikit-learn/1.3.1-gfbf-2023a
+ml Optuna/3.5.0-foss-2023a
 ```
 
 Les scripts générés et ceux de `scripts/slurm/` chargent ces mêmes modules (lignes `setup` de la série).

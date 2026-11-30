@@ -31,7 +31,9 @@ Dans le notebook, mettre `DEVICE = "/CPU:0"` (cellule Paramètres).
 ## 3. Cluster Lyra (CECI)
 
 Pas d'environnement virtuel : les modules du cluster suffisent (testés). Ce sont les mêmes que ceux
-chargés par `scripts/slurm/*.sh` et par les tâches écrites par `scripts/plan.py` (lignes `setup`).
+chargés par `scripts/slurm/*.sh` et par les tâches écrites par `scripts/plan.py` (lignes `setup`) ;
+les jobs les chargent eux-mêmes. Série complète en un seul sbatch, depuis `models_spectral/` :
+`sbatch scripts/slurm/serie.sh`.
 
 ```bash
 module --force purge
@@ -44,11 +46,12 @@ ml TensorFlow/2.15.1-foss-2023a-CUDA-12.1.1
 ml matplotlib/3.7.2
 ml Seaborn/0.13.2-gfbf-2023a
 ml scikit-learn/1.3.1-gfbf-2023a
+ml Optuna/3.5.0-foss-2023a
 ```
 
 - **PyYAML** n'est pas nécessaire : les fichiers de `configs/` sont lus par un lecteur intégré.
-- **Optuna**, facultatif, s'installe une fois avec `pip install --user optuna` (après les modules).
-  Sans lui, `scripts/tune.py` fait une recherche aléatoire, sans arrêt précoce des essais.
+- **Optuna** est un module de Lyra (`ml Optuna/3.5.0-foss-2023a`, dans la liste ci-dessus), chargé
+  par tous les scripts. Sans lui, `scripts/tune.py` ferait une recherche aléatoire, sans arrêt précoce.
 - **`pip install -e . --no-deps`** est facultatif. `--no-deps` garde le TensorFlow 2.15 du module.
 - **Les datasets** sont à télécharger depuis le nœud de connexion (les nœuds de calcul n'ont souvent
   pas internet) : `bash jobs/<série>/prefetch.sh`, écrit par `scripts/plan.py`.
