@@ -33,6 +33,7 @@ jobs/
 /data/
 *.npz
 *.pkl
+*.zip
 
 # --- Éditeurs et systèmes ---
 .vscode/
