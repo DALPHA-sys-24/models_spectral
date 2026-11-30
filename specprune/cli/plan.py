@@ -271,6 +271,8 @@ for stage in {stages}; do
     [ "$stage" = "$from" ] && started=1
     [ $started -eq 0 ] && continue
     jid=$(sbatch --parsable $dep "$here/slurm_$stage.sh")
+    jid=${{jid%%;*}}     # --parsable donne "id;cluster" sur certains clusters : garder l'id seul
+    if ! [[ "$jid" =~ ^[0-9]+$ ]]; then echo "sbatch $stage : réponse inattendue « $jid »" >&2; exit 1; fi
     echo "$stage : job $jid"
     dep="--dependency=afterok:$jid"
 done

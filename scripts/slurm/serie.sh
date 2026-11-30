@@ -60,7 +60,7 @@ fi
 # 3. Étapes chaînées (afterok)
 OUT=$(bash "$JOBS/soumission.sh")
 echo "$OUT"
-LAST=$(echo "$OUT" | awk '/job [0-9]+/ {id=$NF} END {print id}')
+LAST=$(echo "$OUT" | awk '/: job [0-9]+/ {id=$NF} END {print id}')
 
 # 4. Figures de l'article après la dernière étape
 if [ -n "$LAST" ]; then
