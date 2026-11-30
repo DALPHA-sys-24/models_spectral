@@ -21,6 +21,11 @@ Plusieurs workers sur la même étude (processus, GPU ou tâches Slurm), chacun 
     python scripts/tune.py --config default --dataset cifar10 --worker 0 &
     python scripts/tune.py --config default --dataset cifar10 --worker 1 &
     wait; python scripts/tune.py --config default --dataset cifar10 --export_only
+(avec --n_workers 2 sur chaque ligne, la recherche est notée finie quand les deux ont fini)
+
+Un modèle déjà tuné n'est pas recherché à nouveau : la commande s'arrête tout de suite (--retune pour
+compléter l'étude). Une recherche est finie (fichier complete.json) quand ses --n_workers workers ont
+fait leurs --n_trials essais ; avant, un worker relancé ne fait que ses essais manquants.
 
 Optuna (pip install optuna) : sampler TPE et arrêt précoce des essais peu prometteurs (pruner
 median). Sans Optuna (modules de Lyra) : recherche aléatoire intégrée (--backend random).
@@ -30,7 +35,7 @@ import os
 import sys
 from datetime import datetime
 
-from ..tuning.paths import FILE, TUNING_DIR, spectral_stem, tuning_path
+from ..tuning.paths import COMPLETE, FILE, TUNING_DIR, spectral_stem, tuning_path
 from ..tuning.space import validate_space
 from ..tuning.study import PRUNERS, SAMPLERS, export_results, open_search
 from ..utils.configio import find_config, load_config
@@ -53,6 +58,8 @@ def build_parser():
                    help="espace de recherche : dictionnaire (fichier --config), JSON, ou fichier YAML / JSON")
     g.add_argument("--n_trials", type=int, default=20, help="essais de ce worker")
     g.add_argument("--worker", type=int, default=0, help="numéro du worker (graine du sampler : study_seed + worker)")
+    g.add_argument("--n_workers", type=int, default=1,
+                   help="workers de l'étude : elle est finie quand les workers 0..n_workers-1 ont fait leurs essais")
     g.add_argument("--metric", choices=["val_accuracy", "val_loss"], default="val_accuracy",
                    help="note d'un essai : meilleure valeur sur ses epochs")
     g.add_argument("--backend", choices=["auto", "optuna", "random"], default="auto",
@@ -64,6 +71,8 @@ def build_parser():
     g.add_argument("--study_seed", type=int, default=0)
     g.add_argument("--tuning_dir", default=TUNING_DIR)
     g.add_argument("--tuning_tag", default="", help="suffixe du dossier (plusieurs recherches du même modèle)")
+    g.add_argument("--retune", action="store_true",
+                   help="refaire la recherche même si tuned_params.yaml existe déjà (sinon : rien à faire)")
     g.add_argument("--export_only", action="store_true",
                    help="sans entraîner : réécrit trials.csv, best.json et tuned_params.yaml depuis l'étude")
     return p
@@ -120,6 +129,20 @@ def _check_same(run_dir, args):
     os.replace(tmp, path)
 
 
+def _finished_workers(records, n_trials):
+    """Workers qui ont fait leurs n_trials essais (terminés, arrêtés tôt ou échoués)."""
+    count = {}
+    for r in records:
+        if r["state"] != "RUNNING":
+            count[r["worker"]] = count.get(r["worker"], 0) + 1
+    return {int(w) for w, n in count.items() if str(w).isdigit() and n >= n_trials}
+
+
+def _mark_complete(path, why):
+    with open(path, "w") as f:
+        json.dump({"complete": True, "why": why, "at": datetime.now().isoformat(timespec="seconds")}, f)
+
+
 def _spectral_name(path):
     """Nom court (default) si le fichier est dans configs/spectral/, sinon le chemin."""
     stem = spectral_stem(path)
@@ -129,6 +152,11 @@ def _spectral_name(path):
 def main(argv=None):
     args = parse_args(argv)
     run_dir = tuning_path(args.tuning_dir, args.dataset, args.arch, args.spectral_config, args.tuning_tag)
+    done, complete = os.path.join(run_dir, FILE), os.path.join(run_dir, COMPLETE)
+    if os.path.exists(complete) and not args.export_only and not args.retune:
+        log.info(f"{run_dir} : modèle déjà tuné ({FILE} final), pas de nouvelle recherche "
+                 "(--retune pour la compléter, ou un autre --tuning_tag)")
+        return
     os.makedirs(run_dir, exist_ok=True)
     direction = "maximize" if args.metric.endswith("accuracy") else "minimize"
     space = args.search_space
@@ -156,11 +184,20 @@ def main(argv=None):
         direction = "maximize" if metric.endswith("accuracy") else "minimize"
         header["epochs par essai"], header["validation"] = recipe["epochs"], f"{recipe['val_split']:g} du train"
     elif args.export_only:
+        if os.path.exists(done):   # tuned_params.yaml posé à la main ou copié : rien à exporter
+            log.info(f"{done} existe, sans étude à côté : gardé tel quel")
+            _mark_complete(complete, "tuned_params.yaml fourni")
+            return
         sys.exit(f"{run_dir} : pas de recherche (config.json absent)")
     best = export_results(run_dir, search, space, recipe, metric, direction, header)
     if best is None:
         log.warning(f"{run_dir} : aucun essai terminé, pas de {FILE}")
         return
+    # recherche finie (les workers 0..n_workers-1 ont fait leurs essais) : plus de recherche ensuite
+    # pour ce modèle, sauf --retune
+    finished = _finished_workers(search.records(), args.n_trials)
+    if all(w in finished for w in range(args.n_workers)):
+        _mark_complete(complete, f"{args.n_workers} worker(s) terminés")
     log.info(f"Meilleur essai {best['number']} : {metric} = {best['value']:.4f} avec "
              + ", ".join(f"{k}={best['params'][k]}" for k in space if k in best["params"])
              + f"\n  -> {os.path.join(run_dir, FILE)}\n"

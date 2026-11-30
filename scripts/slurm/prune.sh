@@ -36,7 +36,7 @@ if [[ -z "$METHOD" ]]; then
     [[ "$MODE" == "pre" ]] && METHOD="all" || METHOD="element"
 fi
 RANDOM_BASELINE=${RANDOM_BASELINE:-0}   # 1 : masque de contrôle (scripts/prune.py --random_baseline)
-POST_EPOCHS=20               # post : epochs de réentraînement des phi (même lr que le run)
+POST_EPOCHS=50               # post : epochs de réentraînement des phi (même lr que le run)
 
 if [[ "$MODE" != "pre" && "$MODE" != "post" ]]; then
     echo "ERREUR : MODE='$MODE' (attendu : pre ou post)"; exit 1

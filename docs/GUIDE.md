@@ -157,7 +157,10 @@ en ligne de commande. Le fichier utilisé et les valeurs reprises sont notés da
 `config.json["tuned_params"]`. `--tuned_params FICHIER` désigne un fichier précis.
 
 Plusieurs workers peuvent partager une étude (`study.journal`), en même temps ou l'un après
-l'autre, chacun avec sa graine (`--worker k`). Relancé, un worker ne fait que ses essais manquants.
+l'autre, chacun avec sa graine (`--worker k`, `--n_workers N`). Relancé, un worker ne fait que ses
+essais manquants. Une fois que les N workers ont fait leurs essais, la recherche est notée finie
+(`complete.json`). Ensuite, `tune` ne refait plus rien pour ce modèle : il s'arrête tout de suite,
+même lancé par une autre série. `--retune` complète l'étude, et `--tuning_tag` en ouvre une autre.
 `--export_only` réécrit `trials.csv`, `best.json` (avec l'importance des hyperparamètres) et
 `tuned_params.yaml`. Sur Slurm, utiliser `scripts/slurm/tune.sh` puis `train.sh` avec
 `MODEL_TUNER=1`, ou une section `tune:` dans un plan (voir « Cluster (Slurm) et calcul en parallèle »).
@@ -169,7 +172,7 @@ l'autre, chacun avec sa graine (`--worker k`). Relancé, un worker ne fait que s
 python scripts/prune.py runs/<run>
 
 # post-training : pruning, lambda figés, réentraînement des seuls phi, puis prédiction
-python scripts/prune.py runs/<run> --mode post --epochs 20
+python scripts/prune.py runs/<run> --mode post --epochs 50
 
 # les deux, sur plusieurs runs (graines) : médiane et bande 5 %-95 % par p
 python scripts/prune.py runs/cifar10_spectral_resnet20_* --mode both
@@ -198,7 +201,7 @@ Options principales :
 | `--param` | `lambda_in`, `lambda_out`, `alpha` | poids élagué (voir ci-dessous) |
 | `--scope` | `layer`, `global` | chaque couche perd p, ou un seul seuil pour toutes les couches |
 | `--train` | `phi`, `non_spectral` | post : seuls les phi, ou phi + BatchNorm + tête |
-| `--epochs`, `--lr`, `--repeats` | | post : 20 epochs, lr du run, réentraînements par p |
+| `--epochs`, `--lr`, `--repeats` | | post : 50 epochs, lr du run, réentraînements par p |
 
 **Autres couches, autres poids, pruning global.**
 
@@ -424,11 +427,12 @@ YAML (`configs/experiments/<nom>.yaml`), puis `scripts/plan.py` la découpe en t
 | prune | pré : (dataset, pruning, run) ; post : (dataset, pruning, run, p, répétition) | oui |
 | finish | dataset : résumés et figures | non |
 
-Avec une section `tune:` dans le fichier (exemple commenté dans `configs/experiments/serie1.yaml` :
+Avec une section `tune:` dans le fichier (exemple dans `configs/experiments/serie1.yaml` :
 `config`, `n_workers`, `n_trials`, `epochs`), deux étapes passent avant : `tune`, une tâche GPU par
 (dataset, worker), puis `tune_export`, une tâche par dataset qui écrit `tuned_params.yaml`. Les tâches
 `train` prennent alors `--model_tuner` et ne reçoivent plus de la section `train` que les options
-non tunées (epochs, arch...).
+non tunées (epochs, arch...). `serie1.yaml` le fait par défaut : tous les datasets sont tunés en
+parallèle (2 workers chacun), et un modèle déjà tuné n'est pas recherché à nouveau.
 
 ```bash
 python scripts/plan.py serie1                           # configs/experiments/serie1.yaml -> jobs/serie1/

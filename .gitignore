@@ -22,7 +22,6 @@ runs/
 runs_search/
 runs_tuning/
 runs_pruning/
-paper_figures/
 jobs/
 *.weights.h5
 *.h5
@@ -33,7 +32,6 @@ jobs/
 /data/
 *.npz
 *.pkl
-*.zip
 
 # --- Éditeurs et systèmes ---
 .vscode/

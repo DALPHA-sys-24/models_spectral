@@ -13,8 +13,8 @@ Exemples :
     # pré-training : précision selon p, sans réentraînement
     python scripts/prune.py runs/cifar10_spectral_resnet20_20261030_101500
 
-    # post-training : 20 epochs de réentraînement des phi pour chaque p
-    python scripts/prune.py runs/cifar10_spectral_resnet20_20261030_101500 --mode post --epochs 20
+    # post-training : 50 epochs de réentraînement des phi pour chaque p
+    python scripts/prune.py runs/cifar10_spectral_resnet20_20261030_101500 --mode post --epochs 50
 
     # les deux, sur plusieurs runs (graines) : médiane et bande 5 %-95 % par p
     python scripts/prune.py runs/mnist1d_spectral_resnet20_* --mode both --p 0 0.25 0.5 0.75 0.9
@@ -54,7 +54,7 @@ passer outre).
 Post-training : --train phi (défaut, seuls les phi bougent ; gamma/beta des BatchNorm et tête
 figés, les BatchNorm normalisant avec les statistiques du batch) ou
 non_spectral (phi + BatchNorm + tête). Recette : celle du run (optimiseur, batch, weight decay,
-schedule, augmentation), avec --epochs 20 et le même lr que le run par défaut ; tout se change en option.
+schedule, augmentation), avec --epochs 50 et le même lr que le run par défaut ; tout se change en option.
 
 Sorties dans <out_dir>/<dataset>_<arch>_<mode>_<date>/ (données seulement ; les figures se font
 avec scripts/plot.py, qui les range dans <dossier>/figures/) :
@@ -135,7 +135,7 @@ def parse_args(argv=None):
     g = p.add_argument_group("post-training (réentraînement des phi)")
     g.add_argument("--train", choices=["phi", "non_spectral"], default="phi",
                    help="phi = seuls les filtres ; non_spectral = phi + BatchNorm + tête")
-    g.add_argument("--epochs", type=int, default=20)
+    g.add_argument("--epochs", type=int, default=50)
     g.add_argument("--lr", type=float, default=None, help="défaut : lr du run")
     g.add_argument("--batch_size", type=int, default=None, help="défaut : celui du run")
     g.add_argument("--optimizer", choices=["sgd", "adamw"], default=None, help="défaut : celui du run")

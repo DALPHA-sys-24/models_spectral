@@ -7,6 +7,7 @@ Rangement des recherches et fichier tuned_params.yaml (sans TensorFlow : lu par 
         trials.csv          un essai par ligne : état, valeur, hyperparamètres
         best.json           meilleur essai, importance des hyperparamètres
         tuned_params.yaml   recette à reprendre : scripts/train.py --model_tuner
+        complete.json       recherche finie (tous les workers, ou --export_only)
         trials/             historique (CSV) de chaque essai
 """
 import math
@@ -24,6 +25,7 @@ TUNING_DIR = "runs_tuning"
 TRANSFERRED = ("optimizer", "lr", "momentum", "nesterov", "weight_decay", "schedule", "warmup_epochs",
                "label_smoothing", "batch_size", "dropout", "width", "crop_pad")
 FILE = "tuned_params.yaml"
+COMPLETE = "complete.json"   # recherche finie : plus de recherche pour ce modèle (sauf tune.py --retune)
 
 
 def spectral_stem(path: Optional[str]) -> str:

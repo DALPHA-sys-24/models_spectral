@@ -110,6 +110,11 @@ def test_plot_and_plan_configs(tmp_path):
     tasks = (tmp_path / "serie1" / "train.tasks").read_text().splitlines()
     assert len(tasks) == 3 * 5 and tasks[0].startswith("python scripts/train.py")
     assert "--spectral_config default" in tasks[0]
+    assert "--model_tuner" in tasks[0] and "--lr" not in tasks[0]             # serie1 : tuning d'abord
+    tune = (tmp_path / "serie1" / "tune.tasks").read_text().splitlines()
+    assert len(tune) == 3 * 2                                                 # dataset x worker
+    prune = (tmp_path / "serie1" / "prepare.tasks").read_text()
+    assert "--epochs 50" in prune                                             # post : 50 epochs
 
 
 def test_config_priority_and_errors(tmp_path):

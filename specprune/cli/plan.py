@@ -116,8 +116,10 @@ def tune_settings(plan):
             sys.exit(f"tune.config {config} : introuvable dans configs/tune/")
         space = load_config(path).get("search_space") or {}
     tuning_dir = tune.pop("tuning_dir", plan.get("tuning_dir", TUNING_DIR))
-    tag = tune.pop("tuning_tag", plan["name"])
-    opts = {"config": config, **tune, "tuning_dir": tuning_dir, "tuning_tag": tag}
+    # même dossier que scripts/tune.py par défaut : un modèle déjà tuné (par une autre série, ou à la
+    # main) est repris tel quel, sans nouvelle recherche
+    tag = tune.pop("tuning_tag", "")
+    opts = {"config": config, **tune, "n_workers": workers, "tuning_dir": tuning_dir, "tuning_tag": tag or None}
     return opts, workers, set(space) | set(TRANSFERRED), tuning_dir, tag
 
 
@@ -146,7 +148,7 @@ def build_tasks(plan, python):
             tasks["tune_export"].append(command(python, "scripts/tune.py", *tune, "--export_only"))
             # valeurs tunées (et le reste de la recette des essais) reprises par --model_tuner
             train = {k: v for k, v in train.items() if k not in keys}
-            train.update({"model_tuner": True, "tuning_dir": tuning_dir, "tuning_tag": tag})
+            train.update({"model_tuner": True, "tuning_dir": tuning_dir, "tuning_tag": tag or None})
         base = ["--dataset", dataset, "--n_runs", n_runs, "--seed", seed, "--out_dir", out_dir,
                 "--run_name", group] + cli_args(train)
         for k in range(n_runs):

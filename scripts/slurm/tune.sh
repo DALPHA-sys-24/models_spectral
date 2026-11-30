@@ -72,10 +72,11 @@ COMMON=(--config "$TUNE_CONFIG" --dataset "$DATASET" --arch "$ARCH" --spectral_c
         --epochs "$TRIAL_EPOCHS" --tuning_dir "$TUNING_DIR" --verbose "$VERBOSE")
 [ -n "$TUNING_TAG" ] && COMMON+=(--tuning_tag "$TUNING_TAG")
 
-python scripts/tune.py "${COMMON[@]}" --n_trials "$N_TRIALS" --worker "$WORKER"
+# modèle déjà tuné (complete.json) : la tâche s'arrête tout de suite
+python scripts/tune.py "${COMMON[@]}" --n_trials "$N_TRIALS" --worker "$WORKER" --n_workers "$N_WORKERS"
 exit_code=$?
 # tuned_params.yaml réécrit avec tous les essais terminés jusqu'ici (le dernier worker a tout)
-python scripts/tune.py "${COMMON[@]}" --export_only
+python scripts/tune.py "${COMMON[@]}" --n_trials "$N_TRIALS" --n_workers "$N_WORKERS" --export_only
 
 echo "=========================================="
 if [ $exit_code -eq 0 ]; then

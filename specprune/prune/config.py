@@ -33,7 +33,7 @@ class PruneConfig:
     random_seed: Optional[int] = None
     # post-training
     train: str = "phi"
-    epochs: int = 20
+    epochs: int = 50
     lr: Optional[float] = None
     batch_size: Optional[int] = None
     optimizer: Optional[str] = None

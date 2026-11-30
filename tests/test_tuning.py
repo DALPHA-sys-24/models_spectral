@@ -65,7 +65,8 @@ def test_tune_then_train(data, tmp_path, backend, caplog):
         pytest.importorskip("optuna")
     tdir = str(tmp_path / "tuning")
     for worker in (0, 1):                       # deux workers sur la même étude
-        tune.main(tune_argv(data, tdir, "--backend", backend, "--worker", str(worker)))
+        tune.main(tune_argv(data, tdir, "--backend", backend, "--worker", str(worker), "--n_workers", "2"))
+        assert (tmp_path / "tuning" / "npz" / "spectral_resnet20_default" / paths.COMPLETE).exists() == (worker == 1)
     folder = tmp_path / "tuning" / "npz" / "spectral_resnet20_default"
     rows = list(csv.DictReader(open(folder / "trials.csv")))
     assert len(rows) == 4 and {r["worker"] for r in rows} == {"0", "1"}
@@ -74,11 +75,15 @@ def test_tune_then_train(data, tmp_path, backend, caplog):
     assert set(SPACE) <= set(tuned) and tuned["optimizer"] == "adamw" and "epochs" not in tuned
     assert tuned["step_epochs"] in ([1], [1, 2]) and best["best"]["params"]["batch_size"] == tuned["batch_size"]
 
-    # relancé, un worker ne refait rien ; avec une autre recette, il est refusé
-    tune.main(tune_argv(data, tdir, "--backend", backend, "--worker", "0"))
+    # déjà tuné : plus de recherche, même avec d'autres options ; --retune la complète, avec la même
+    # recette seulement
+    tune.main(tune_argv(data, tdir, "--backend", backend, "--worker", "5", "--epochs", "3"))
+    assert len(list(csv.DictReader(open(folder / "trials.csv")))) == 4
+    assert "déjà tuné" in caplog.text
+    tune.main(tune_argv(data, tdir, "--backend", backend, "--worker", "0", "--retune"))   # ses 2 essais sont faits
     assert len(list(csv.DictReader(open(folder / "trials.csv")))) == 4
     with pytest.raises(SystemExit):
-        tune.main(tune_argv(data, tdir, "--backend", backend, "--epochs", "3"))
+        tune.main(tune_argv(data, tdir, "--backend", backend, "--epochs", "3", "--retune"))
 
     # --model_tuner : valeurs tunées, sauf celles données en ligne de commande
     base = ["--dataset", "npz", "--data_path", data, "--modality", "image", "--epochs", "1",
@@ -123,4 +128,5 @@ def test_plan_with_tune(tmp_path):
     t = lines["train"][0]
     assert "--model_tuner" in t and "--epochs 30" in t and "--lr" not in t and "--batch_size" not in t
     assert "from=${1:-tune}" in (here / "soumission.sh").read_text()
+    assert "--tuning_tag" not in t and "--tuning_tag" not in lines["tune"][0]   # dossier partagé avec tune.py
     assert "--gres=gpu" in (here / "slurm_tune.sh").read_text()
