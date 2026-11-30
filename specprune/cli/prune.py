@@ -502,6 +502,20 @@ def new_pruning(args):
     tag = "_random" if cfg.random_baseline else ""
     name = cfg.name or f"{dataset_tag(first['dataset']['name'])}_{first['args']['arch']}_{cfg.mode}{tag}_{datetime.now():%Y%m%d_%H%M%S}"
     out_dir = os.path.join(cfg.out_dir, name)
+    saved_path = os.path.join(out_dir, "config.json")
+    if args.prepare and os.path.exists(saved_path):
+        # plan relancé : dossier déjà préparé avec les mêmes réglages -> rien à faire (les tâches prune
+        # reprennent là où elles en sont) ; d'autres réglages -> refus, pour ne pas mélanger les résultats
+        with open(saved_path) as f:
+            saved = json.load(f)["args"]
+        new = cfg.to_dict()
+        diff = [k for k in new if k not in ("device", "verbose")
+                and json.dumps(saved.get(k), sort_keys=True) != json.dumps(new[k], sort_keys=True)]
+        if diff:
+            sys.exit(f"{out_dir} existe déjà avec d'autres réglages ({', '.join(diff)}) : changer --name, "
+                     "ou supprimer ce dossier")
+        log.info(f"{out_dir} : déjà préparé avec les mêmes réglages")
+        return None, out_dir
     os.makedirs(out_dir)
     return cfg, out_dir
 
@@ -546,6 +560,8 @@ def main(argv=None):
         cfg, out_dir, saved = resumed_pruning(args) if args.resume else (*new_pruning(args), None)
     except ValueError as e:     # configuration invalide (PruneConfig)
         sys.exit(f"Erreur : {e}")
+    if cfg is None:     # --prepare d'un dossier déjà préparé
+        return
     cfg = cfg.replace(device=cfg.device or "/GPU:0")
 
     if not shard:  # le processus principal écrit la configuration ; les parties --gpus la relisent

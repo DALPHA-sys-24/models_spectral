@@ -202,6 +202,11 @@ def test_prune_prepare_shards_finish(workspace):
     assert all(int(s["n"]) == 2 for s in read_csv(out / "summary.csv"))
     for run in ("seed1", "seed2"):
         assert len(list((out / run / "masks").glob("p*.npz"))) == 3
+    # plan relancé : --prepare du même dossier ne change rien ; avec d'autres réglages, refusé
+    prune.main(prune_argv(workspace, "planned", "--mode", "post", "--prepare"))
+    assert all(int(s["n"]) == 2 for s in read_csv(out / "summary.csv"))
+    with pytest.raises(SystemExit):
+        prune.main(prune_argv(workspace, "planned", "--mode", "pre", "--prepare"))
 
 
 def test_plan(tmp_path):

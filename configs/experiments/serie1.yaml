@@ -29,8 +29,9 @@ per_dataset:
   mnist1d:
     epochs: 100
 
-# Un dossier de pruning par entrée (options de scripts/prune.py). Les trois méthodes en pré-training
-# servent aux figures de l'article (scripts/paper.py) ; le post-training avec element.
+# Un dossier de pruning par entrée (options de scripts/prune.py) : les trois méthodes, en pré-training
+# et en post-training (figures de l'article, scripts/paper.py). Ajouter une entrée puis relancer la série
+# ne fait que les nouveaux dossiers.
 pruning:
   - mode: pre
     method: element
@@ -40,6 +41,12 @@ pruning:
     method: mixte
   - mode: post
     method: element
+    epochs: 50
+  - mode: post
+    method: gradient
+    epochs: 50
+  - mode: post
+    method: mixte
     epochs: 50
 
 p: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
